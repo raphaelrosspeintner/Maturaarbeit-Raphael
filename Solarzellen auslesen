@@ -1,0 +1,18 @@
+import pandas as pd
+
+def ladesolar(pfad):
+    df = pd.read_csv(pfad)
+
+    if "state" in df.columns:
+        zeit = pd.to_datetime(df["last_changed"], utc=True)
+        zeit = zeit.dt.tz_convert('Europe/Zurich').dt.tz_localize(None)
+        leistung = df["state"]
+    else:
+        zeit = pd.to_datetime(df["time"])
+        leistung = df["power (Watt)"]
+
+    out = pd.DataFrame({"zeit": zeit, "leistung_w": pd.to_numeric(leistung, errors='coerce')})                     
+    return out.dropna().sort_values("zeit").reset_index(drop=True)
+
+solar =ladesolar("Solarzellen Daten/März-Mai.csv")
+print(solar.head(5))
