@@ -26,7 +26,7 @@ for datei in dateien:
 master_df: DataFrame = pd.concat(dfs, ignore_index=True)
 print(f"Alle Dateien zusammengefügt: {len(master_df):,} Zeilen\n")
 
-# Drop invalid rows after concatenation
+
 for datei in entfernen:
     if datei in dateien:
         zeilen_liste = entfernen[datei]
@@ -46,6 +46,24 @@ print(master_df.columns.tolist())
 print("Fehlende Weerte pro Spalte:")
 print(master_df.isna().sum())
 print()
+
+
+master_df["Uhrzeit"] = pd.to_datetime(master_df["Uhrzeit"])
+master_df["Stunde"] = master_df["Uhrzeit"].dt.hour
+master_df["Monat"] = master_df["Uhrzeit"].dt.month
+
+klare_tage = master_df[master_df["cloud_cover_total"] < 15]
+tagesprofil = klare_tage.groupby("Stunde")["leistung_w"].agg(["mean", "median", "count"])
+print(tagesprofil)
+
+plt.figure(figsize=(10, 5))
+plt.plot(tagesprofil.index, tagesprofil["mean"], marker="o")
+plt.xlabel("Stunde des Tages")
+plt.ylabel("Durchschnittliche Leistung [W]")
+plt.title("Tagesprofil an klaren Tagen")
+plt.grid(True)
+plt.savefig("tagesprofil_verschattung.png", dpi=300)
+plt.show(block=False)
 
 
 
@@ -90,23 +108,23 @@ for faktor, wert in leistung_korr.items():
 
 print()
 
-fig, achsen = plt.subplots(1, 2, figsize=(12, 5))
+#fig, achsen = plt.subplots(1, 2, figsize=(12, 5))
 
-sns.scatterplot(data=df_numerisch,x="cloud_cover_low", y="leistung_w", alpha=0.15, s=8, ax=achsen[0])
+#sns.scatterplot(data=df_numerisch,x="cloud_cover_low", y="leistung_w", alpha=0.15, s=8, ax=achsen[0])
 
-achsen[0].set_title("Alle Daten (inkl. Nacht)")
-achsen[0].set_xlabel("Wolkenbedeckung (low) [%]")
-achsen[0].set_ylabel("Leistung [W]")
+#achsen[0].set_title("Alle Daten (inkl. Nacht)")
+#achsen[0].set_xlabel("Wolkenbedeckung (low) [%]")
+#achsen[0].set_ylabel("Leistung [W]")
 
-df_tag_check = df_numerisch[df_numerisch["leistung_w"] > 0]
-sns.scatterplot(data=df_tag_check,x="cloud_cover_low", y="leistung_w", alpha=0.15, s=8, ax=achsen[1])
-achsen[1].set_title("Nur Tagesdaten")
-achsen[1].set_xlabel("Wolkenbedeckung (low) [%]")
-achsen[1].set_ylabel("Leistung [W]")
+#df_tag_check = df_numerisch[df_numerisch["leistung_w"] > 0]
+#sns.scatterplot(data=df_tag_check,x="cloud_cover_low", y="leistung_w", alpha=0.15, s=8, ax=achsen[1])
+#achsen[1].set_title("Nur Tagesdaten")
+##achsen[1].set_xlabel("Wolkenbedeckung (low) [%]")
+#achsen[1].set_ylabel("Leistung [W]")
 
-plt.tight_layout()
-plt.savefig("Scatter_wolken_vergleich.png", dpi=300)
-plt.show(block=False)
+#plt.tight_layout()
+#plt.savefig("Scatter_wolken_vergleich.png", dpi=300)
+#plt.show(block=False)
 
 
 print("Spearman Korrelation:")
@@ -124,28 +142,51 @@ for spalte in df_numerisch.columns:
 print()
 
 
-print("Performance Ratio")
+stufe_1 = df_numerisch.copy()
+stufe_2 = master_df[master_df["gti"] > 20].copy()
 
-df_tag = df_numerisch[df_numerisch["gti"] > 20].copy()
-print(f"Anzahl Zeilen mit gti > 20: {len(df_tag):,} von {len(df_numerisch):,}\n")
+verschattungsgrenze = 14
+stufe_3 = stufe_2[stufe_2["Stunde"] >= verschattungsgrenze].copy()
 
-df_tag["performance_ratio"] = df_tag["leistung_w"] / df_tag["gti"]
-korr_pr = df_tag[["performance_ratio", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "cloud_cover_total"]].corr(method="spearman")
+mindest_schwelle = stufe_3["leistung_w"].quantile(0.05)
+stufe_4 = stufe_3[stufe_3["leistung_w"] >= mindest_schwelle].copy()
 
-print("Spearman Korrelation mit Performance Ratio: ")
-print(korr_pr["performance_ratio"].sort_values())
+print(f"Stufe 1: Alle Daten: {len(stufe_1):,} Zeilen")
+print(f"Stufe 2: Gti > 20: {len(stufe_2):,} Zeilen")
+print(f"Stufe 3: Nach Verschattungsgrenze: {len(stufe_3):,} Zeilen")
+print(f"Stufe 4: Über Mindestschwelle: {len(stufe_4):,} Zeilen")
 print()
 
-print("Sonnenzeiten auf Balkon ohne Schatten ab 14-16 Uhr")
-master_df["Uhrzeit"] = pd.to_datetime(master_df["Uhrzeit"])
-master_df["Stunde"] = master_df["Uhrzeit"].dt.hour
+wetter_spalten = ["temp_2m", "precipitation(mm)", "direct_radiation", "diffuse_radiation", "wind_speed_10m", "gti", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high"]
 
-df_sonnenfenster = master_df[(master_df["Stunde"] >= 14) & (master_df["Stunde"] <= 16)]
-df_sonnenfenster_numerisch = df_sonnenfenster.select_dtypes(include=[np.number])
-print(f"Anzahl Zeilen zwischen 14 und 16 Uhr: {len(df_sonnenfenster_numerisch):,}\n")
+def berechne_korrelation(df, name):
+    print(f"--- {name} (n={len(df):,}) ---")
+    zeilen = []
+    for spalte in wetter_spalten:
+        gemeinsam = df[[spalte, "leistung_w"]].dropna()
+        if len(gemeinsam) > 10:
+            r, p = spearmanr(gemeinsam[spalte], gemeinsam["leistung_w"])
+            zeilen.append({"Faktor": spalte, "Spearman_r": round(r, 4), "p-Wert": p})
+    ergebnis = pd.DataFrame(zeilen).sort_values("Spearman_r", ascending=False)
+    print(ergebnis.to_string(index=False))
+    print()
+    return ergebnis.set_index("Faktor")["Spearman_r"]
 
-korr_sonnenfenster = df_sonnenfenster_numerisch[["leistung_w", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "cloud_cover_total"]].corr(method="spearman")
-print("Spearman Korrelation nur Sonnenzeiten:")
+res_1 = berechne_korrelation(stufe_1, "Stufe 1: Alle Daten")
+res_2 = berechne_korrelation(stufe_2, "Stufe 2: Gti > 20")
+res_3 = berechne_korrelation(stufe_3, "Stufe 3: ohne Verschattung")
+res_4 = berechne_korrelation(stufe_4, "Stufe 4: final")
 
-print(korr_sonnenfenster)
+vergleich = pd.DataFrame({"Stufe1_alle": res_1, "Stufe2_gti20": res_2, "Stufe3_ohne_Verschattung": res_3, "Stufe4_final": res_4})
+print("Vergleich aller Filterstufen:")
+print(vergleich)
+vergleich.to_csv("Korrelations_vergleich_filterstufen.csv")
 print()
+
+stufe_4["performance_ratio"] = stufe_4["leistung_w"] / stufe_4["gti"]
+stufe_4["performance_ratio"] = stufe_4["performance_ratio"].replace([np.inf, -np.inf], np.nan)
+stufe_4 = stufe_4.dropna(subset=["performance_ratio"])
+
+korr_pr_final = stufe_4[["performance_ratio"] + wetter_spalten[6:]].corr(method="spearman")
+print("Korrelation der Performance-Ratio mit Wetterdaten:")
+print(korr_pr_final["performance_ratio"].sort_values())
