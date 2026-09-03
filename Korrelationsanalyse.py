@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import scipy.stats as stats
 from scipy.stats import spearmanr
 import statsmodels.api as sm
+from statsmodels.formula.api import ols
 
 
 dateien: list[str] = ["solar_und_wetter_kombiniert_part_1.csv", "solar_und_wetter_kombiniert_part_2.csv", "solar_und_wetter_kombiniert_part_3.csv"]
@@ -190,3 +191,18 @@ stufe_4 = stufe_4.dropna(subset=["performance_ratio"])
 korr_pr_final = stufe_4[["performance_ratio"] + wetter_spalten[6:]].corr(method="spearman")
 print("Korrelation der Performance-Ratio mit Wetterdaten:")
 print(korr_pr_final["performance_ratio"].sort_values())
+print()
+
+print("Multible Regression: Einfluss von Wetterfaktoren auf Leistung")
+print()
+
+regressions_spalten = ["gti", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "temp_2m"]
+df_regression = stufe_4[["leistung_w"] + regressions_spalten].dropna()
+formel = "leistung_w ~ gti + cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
+
+model = ols(formel, data=df_regression).fit()
+print(model.params)
+print()
+print(model.summary())
+print()
+print(df_regression[regressions_spalten].corr())
