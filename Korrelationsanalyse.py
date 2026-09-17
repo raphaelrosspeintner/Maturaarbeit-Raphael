@@ -7,6 +7,8 @@ import scipy.stats as stats
 from scipy.stats import spearmanr
 import statsmodels.api as sm
 from statsmodels.formula.api import ols
+from statsmodels.stats.outliers_influence import variance_inflation_factor
+import pickle
 
 
 dateien: list[str] = ["solar_und_wetter_kombiniert_part_1.csv", "solar_und_wetter_kombiniert_part_2.csv", "solar_und_wetter_kombiniert_part_3.csv"]
@@ -206,3 +208,36 @@ print()
 print(model.summary())
 print()
 print(df_regression[regressions_spalten].corr())
+print()
+
+print("VIF-Analyese:")
+print()
+x = df_regression[regressions_spalten]
+x_mit_konstante = sm.add_constant(x)
+vif_daten = pd.DataFrame()
+vif_daten["Variable"] = x_mit_konstante.columns
+vif_daten["VIF"] = [variance_inflation_factor(x_mit_konstante.values, i) for i in range(x_mit_konstante.shape[1])]
+print(vif_daten)
+print()
+
+print("Modell ohne GTI:")
+print()
+formel_2 = "leistung_w ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
+model_ohne_gti = ols(formel_2, data=df_regression).fit()
+print(f"R-squared: {model_ohne_gti.rsquared:.4f}")
+print(model_ohne_gti.params)
+print()
+
+print("Wolken -> GTI")
+print()
+formel_3 = "gti ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high"
+model_wolken_gti = ols(formel_3, data=stufe_4).fit()
+print(f"R-squared: {model_wolken_gti.rsquared:.4f}")
+print(model_wolken_gti.params)
+print()
+
+
+with open("korrelationsanalyse_model.pkl", "wb") as datei:
+    pickle.dump(model, datei)
+
+print("Modell gespeichert: korrelationsanalyse_model.pkl")
