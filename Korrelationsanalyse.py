@@ -51,7 +51,7 @@ print(master_df.isna().sum())
 print()
 
 
-master_df["Uhrzeit"] = pd.to_datetime(master_df["Uhrzeit"])
+master_df["Uhrzeit"] = pd.to_datetime(master_df["Uhrzeit"], format="mixed")
 master_df["Stunde"] = master_df["Uhrzeit"].dt.hour
 master_df["Monat"] = master_df["Uhrzeit"].dt.month
 
