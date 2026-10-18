@@ -1,6 +1,5 @@
 import pandas as pd
-from openpyxl import load_workbook
-from openpyxl.worksheet.table import Table, TableStyleInfo
+
 
 def ladesolar(pfad):
     df = pd.read_csv(pfad)
@@ -28,14 +27,16 @@ def ladesolar(pfad):
 
 solar_a = ladesolar("Solarzellen Daten/Solardaten 1. Juni 25 - 31. Mai 26.csv")
 solar_b = ladesolar("Solarzellen Daten/Solardaten 1. Mai 26 - 31. Juli 26.csv")
-df_solar = pd.concat([solar_a, solar_b], ignore_index=True)
+solar_c = ladesolar("Solarzellen Daten/Solardaten 1. August - 17. Oktober.csv")
+df_solar = pd.concat([solar_a, solar_b, solar_c], ignore_index=True)
 df_solar = df_solar.drop_duplicates(subset=["Uhrzeit"]).sort_values("Uhrzeit").reset_index(drop=True)
 
 
 print("Solardaten geladen und zusammengeführt:")
 print(f"Datei Juni 25 - Mai 26: {len(solar_a)} Zeilen, {solar_a['Uhrzeit'].min()} bis {solar_a['Uhrzeit'].max()}")
 print(f"Datei Mai 26 - Juli 26: {len(solar_b)} Zeilen, {solar_b['Uhrzeit'].min()} bis {solar_b['Uhrzeit'].max()}")
-duplikate = len(solar_a) + len(solar_b) - len(df_solar)
+print(f"Datei August 26 - Oktober 26: {len(solar_c)} Zeilen, {solar_c['Uhrzeit'].min()} bis {solar_c['Uhrzeit'].max()}")
+duplikate = len(solar_a) + len(solar_b) + len(solar_c) - len(df_solar)
 print(f"Nach Zusammenführen: {len(df_solar)} Zeilen (davon {duplikate} Duplikate entfernt)")
 print(f"Gesamtzeitraum: {df_solar['Uhrzeit'].min()} bis {df_solar['Uhrzeit'].max()}\n")
 
@@ -46,21 +47,33 @@ print(f"Gesamtzeitraum: {df_solar['Uhrzeit'].min()} bis {df_solar['Uhrzeit'].max
 df_solar["Zeitabstand_15min"] = df_solar["Uhrzeit"].dt.round('15min')
 df_solar["Zeitabstand_Stunde"] = df_solar["Uhrzeit"].dt.floor('h')
 
-Wetterdaten_15min = "Wetter Daten/Wetter Daten 15 min 1. Juni 25 - 31. Juli 26.csv"
-df_wetter_15min = pd.read_csv(Wetterdaten_15min, skiprows=3, encoding="utf_8")
-df_wetter_15min["time"] = pd.to_datetime(df_wetter_15min["time"])
-df_wetter_15min["time"] = df_wetter_15min["time"].dt.tz_localize('Europe/Zurich', ambiguous='NaT', nonexistent='NaT')
-df_wetter_15min["time"] = df_wetter_15min["time"].dt.tz_localize(None)
-df_wetter_15min.columns = ["time", "temp_2m", "precipitation(mm)", "is_day", "direct_radiation", "diffuse_radiation", "wind_speed_10m"]
-
-Wetterdaten_1h = "Wetter Daten/Wetter Daten 1h 1. Juni 25 - 31. Juli 26.csv"
-df_wetter_hourly = pd.read_csv(Wetterdaten_1h, skiprows=3, encoding="utf_8")
-df_wetter_hourly["time"] = pd.to_datetime(df_wetter_hourly["time"])
-df_wetter_hourly["time"] = df_wetter_hourly["time"].dt.tz_localize('Europe/Zurich', ambiguous='NaT', nonexistent='NaT')
-df_wetter_hourly["time"] = df_wetter_hourly["time"].dt.tz_localize(None)
-df_wetter_hourly.columns = ["time", "gti", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high"]
+def lade_wetter_15min(pfad):
+    df = pd.read_csv(pfad, skiprows=3, encoding="utf_8")
+    df["time"] = pd.to_datetime(df["time"])
+    df["time"] = df["time"].dt.tz_localize('Europe/Zurich', ambiguous='NaT', nonexistent='NaT')
+    df["time"] = df["time"].dt.tz_localize(None)
+    df.columns = ["time", "temp_2m", "precipitation(mm)", "is_day", "direct_radiation", "diffuse_radiation", "wind_speed_10m"]
+    return df
 
 
+def lade_wetter_1h(pfad):
+    df = pd.read_csv(pfad, skiprows=3, encoding="utf_8")
+    df["time"] = pd.to_datetime(df["time"])
+    df["time"] = df["time"].dt.tz_localize('Europe/Zurich', ambiguous='NaT', nonexistent='NaT')
+    df["time"] = df["time"].dt.tz_localize(None)
+    df.columns = ["time", "gti", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high"]
+    return df
+
+
+wetter_15_a = lade_wetter_15min("Wetter Daten/Wetter Daten 15 min 1. Juni 25 - 31. Juli 26.csv")
+wetter_15_b = lade_wetter_15min("Wetter Daten/Wetter Daten 15min 1. August - 17. Oktober.csv")
+df_wetter_15min = pd.concat([wetter_15_a, wetter_15_b], ignore_index=True)
+df_wetter_15min = df_wetter_15min.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
+
+wetter_1h_a = lade_wetter_1h("Wetter Daten/Wetter Daten 1h 1. Juni 25 - 31. Juli 26.csv")
+wetter_1h_b = lade_wetter_1h("Wetter Daten/Wetter Daten 1h 1. August - 17. Oktober.csv")
+df_wetter_hourly = pd.concat([wetter_1h_a, wetter_1h_b], ignore_index=True)
+df_wetter_hourly = df_wetter_hourly.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
 
 nat_15min = df_wetter_15min["time"].isna().sum()
 nat_hourly = df_wetter_hourly["time"].isna().sum()
@@ -104,7 +117,7 @@ print(master_df[statistik_spalten].describe())
 
 
 
-print("Excel-Daeiten werden erstellt...")
+print("CSV-Dateien werden erstellt...")
 chunk_size = 500000
 total_rows = len(master_df)
 num_chunks = (total_rows + chunk_size - 1) // chunk_size
@@ -118,37 +131,8 @@ for i in range(num_chunks):
     end_idx = min((i + 1) * chunk_size, total_rows)
     chunk = master_df.iloc[start_idx:end_idx]
 
-    filename = f"solar_und_wetter_kombiniert_part_{i + 1}.xlsx"
-
-    with pd.ExcelWriter(filename, engine='openpyxl') as writer:
-        chunk.to_excel(writer, index=False, sheet_name='Daten')
-
-        workbook = writer.book
-        worksheet = writer.sheets['Daten']
-
-        worksheet.freeze_panes = "A2"
-
-        for column in worksheet.columns:
-            max_length = 0
-            column_letter = column[0].column_letter
-            for cell in column:
-                try:
-                    if len(str(cell.value)) > max_length:
-                        max_length = len(cell.value)
-                except:
-                    pass
-            adjusted_width = min(max_length + 2, 50)
-            worksheet.column_dimensions[column_letter].width = adjusted_width
-
-        from openpyxl.styles import Font, PatternFill, Alignment
-        header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
-        header_font = Font(bold=True, color="FFFFFF")
-        
-        for cell in worksheet[1]:
-            cell.fill = header_fill
-            cell.font = header_font
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-
+    filename = f"solar_und_wetter_kombiniert_part_{i + 1}.csv"
+    chunk.to_csv(filename, index=False)
 
     zeit_min = chunk["Uhrzeit"].min()
     zeit_max = chunk["Uhrzeit"].max()
@@ -157,5 +141,5 @@ for i in range(num_chunks):
     print(f"  -->  {filename}")
     print(f"  -->  Zeitbereich: {zeit_min} bis {zeit_max}\n")
 
-print(f"\n Alle {num_chunks} Excel-Dateien erflgreich erstellt")
+print(f"\n Alle {num_chunks} CSV-Dateien erflgreich erstellt")
 print(f" Gesamtdaten erhalten: {sum(len(master_df.iloc[i*chunk_size:min((i+1)*chunk_size, total_rows)]) for i in range(num_chunks)):,} Datenpunkte")
