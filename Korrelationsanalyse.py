@@ -11,32 +11,11 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 import pickle
 
 
-dateien: list[str] = ["solar_und_wetter_kombiniert_part_1.csv", "solar_und_wetter_kombiniert_part_2.csv", "solar_und_wetter_kombiniert_part_3.csv"]
-dateien.sort()
-print(f"Gefundene Dateien: {dateien}\n")
-entfernen: dict[str, list[int]] = {"solar_und_wetter_kombiniert_part_3.csv": [1189686, 1189689, 1189690, 1189692, 1189693, 1189694, 1189696, 1189698, 1189705, 1189706, 1189709, 1189712, 1189714, 1189717, 1189719, 1189721, 1189723, 1189724, 1189729, 1189732, 1189734, 1189736, 1189737, 1189740, 1189741, 1189742, 1189743, 1189745, 1189748, 1189750, 1189751, 1189753, 1189754, 1189755, 1189758, 1189760]} #Das sind falsche werte
+datei = "solar_und_wetter_merged.csv"
+master_df: DataFrame = pd.read_csv(datei)
+print(f"Datei geladen: {datei} ({len(master_df):,} Zeilen)\n")
 
 
-dfs=[]
-for datei in dateien:
-    print(f"Lade Datei: {datei}")
-    df = pd.read_csv(datei)
-    print(f" --> {len(df):,} Zeilen geladen\n")
-
-    dfs.append(df)
-    print()
-
-master_df: DataFrame = pd.concat(dfs, ignore_index=True)
-print(f"Alle Dateien zusammengefügt: {len(master_df):,} Zeilen\n")
-
-
-for datei in entfernen:
-    if datei in dateien:
-        zeilen_liste = entfernen[datei]
-        vorher = len(master_df)
-        master_df = master_df.drop(index=zeilen_liste, errors='ignore')
-        print(f" --> Zeilen aus {datei} entfernt: {vorher - len(master_df)}")
-print()
 
 
 print("erste 5 Zeilen")
@@ -146,7 +125,7 @@ print()
 
 
 stufe_1 = df_numerisch.copy()
-stufe_2 = master_df[master_df["gti"] > 20].copy()
+stufe_2 = master_df[master_df["global_tilted_irradiance"] > 20].copy()
 
 verschattungsgrenze = 14
 stufe_3 = stufe_2[stufe_2["Stunde"] >= verschattungsgrenze].copy()
@@ -155,20 +134,20 @@ mindest_schwelle = stufe_3["leistung_w"].quantile(0.05)
 stufe_4 = stufe_3[stufe_3["leistung_w"] >= mindest_schwelle].copy()
 
 print(f"Stufe 1: Alle Daten: {len(stufe_1):,} Zeilen")
-print(f"Stufe 2: Gti > 20: {len(stufe_2):,} Zeilen")
+print(f"Stufe 2: Global Tilting Irradiance > 20: {len(stufe_2):,} Zeilen")
 print(f"Stufe 3: Nach Verschattungsgrenze: {len(stufe_3):,} Zeilen")
 print(f"Stufe 4: Über Mindestschwelle: {len(stufe_4):,} Zeilen")
 print()
 
-wetter_spalten = ["temp_2m", "precipitation(mm)", "direct_radiation", "diffuse_radiation", "wind_speed_10m", "gti", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high"]
+wetter_spalten = ["temp_2m", "precipitation(mm)", "wind_speed_10m", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"]
 
 def berechne_korrelation(df, name):
     print(f"--- {name} (n={len(df):,}) ---")
     zeilen = []
     for spalte in wetter_spalten:
-        gemeinsam = df[[spalte, "leistung_w"]].dropna()
+        gemeinsam = df[[spalte, "leistung_median"]].dropna()
         if len(gemeinsam) > 10:
-            r, p = spearmanr(gemeinsam[spalte], gemeinsam["leistung_w"])
+            r, p = spearmanr(gemeinsam[spalte], gemeinsam["leistung_median"])
             zeilen.append({"Faktor": spalte, "Spearman_r": round(r, 4), "p-Wert": p})
     ergebnis = pd.DataFrame(zeilen).sort_values("Spearman_r", ascending=False)
     print(ergebnis.to_string(index=False))
@@ -176,17 +155,17 @@ def berechne_korrelation(df, name):
     return ergebnis.set_index("Faktor")["Spearman_r"]
 
 res_1 = berechne_korrelation(stufe_1, "Stufe 1: Alle Daten")
-res_2 = berechne_korrelation(stufe_2, "Stufe 2: Gti > 20")
+res_2 = berechne_korrelation(stufe_2, "Stufe 2: Global Tilting Irradiance > 20")
 res_3 = berechne_korrelation(stufe_3, "Stufe 3: ohne Verschattung")
 res_4 = berechne_korrelation(stufe_4, "Stufe 4: final")
 
-vergleich = pd.DataFrame({"Stufe1_alle": res_1, "Stufe2_gti20": res_2, "Stufe3_ohne_Verschattung": res_3, "Stufe4_final": res_4})
+vergleich = pd.DataFrame({"Stufe1_alle": res_1, "Stufe2_global_tilted_irradiance20": res_2, "Stufe3_ohne_Verschattung": res_3, "Stufe4_final": res_4})
 print("Vergleich aller Filterstufen:")
 print(vergleich)
 vergleich.to_csv("Korrelations_vergleich_filterstufen.csv")
 print()
 
-stufe_4["performance_ratio"] = stufe_4["leistung_w"] / stufe_4["gti"]
+stufe_4["performance_ratio"] = stufe_4["leistung_median"] / stufe_4["global_tilted_irradiance"]
 stufe_4["performance_ratio"] = stufe_4["performance_ratio"].replace([np.inf, -np.inf], np.nan)
 stufe_4 = stufe_4.dropna(subset=["performance_ratio"])
 
@@ -198,9 +177,9 @@ print()
 print("Multible Regression: Einfluss von Wetterfaktoren auf Leistung")
 print()
 
-regressions_spalten = ["gti", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "temp_2m"]
-df_regression = stufe_4[["leistung_w"] + regressions_spalten].dropna()
-formel = "leistung_w ~ gti + cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
+regressions_spalten = ["global_tilted_irradiance", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "temp_2m"]
+df_regression = stufe_4[["leistung_median"] + regressions_spalten].dropna()
+formel = "leistung_median ~ global_tilted_irradiance + cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
 
 model = ols(formel, data=df_regression).fit()
 print(model.params)
@@ -220,17 +199,17 @@ vif_daten["VIF"] = [variance_inflation_factor(x_mit_konstante.values, i) for i i
 print(vif_daten)
 print()
 
-print("Modell ohne GTI:")
+print("Modell ohne Global Tilting Irradiance:")
 print()
-formel_2 = "leistung_w ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
+formel_2 = "leistung_median ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
 model_ohne_gti = ols(formel_2, data=df_regression).fit()
 print(f"R-squared: {model_ohne_gti.rsquared:.4f}")
 print(model_ohne_gti.params)
 print()
 
-print("Wolken -> GTI")
+print("Wolken -> Global Tilting Irradiance")
 print()
-formel_3 = "gti ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high"
+formel_3 = "global_tilted_irradiance ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high"
 model_wolken_gti = ols(formel_3, data=stufe_4).fit()
 print(f"R-squared: {model_wolken_gti.rsquared:.4f}")
 print(model_wolken_gti.params)
