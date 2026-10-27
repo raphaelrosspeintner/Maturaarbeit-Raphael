@@ -100,7 +100,12 @@ def lade_wetter_1h(pfad):
     df["time"] = pd.to_datetime(df["time"])
     #df["time"] = df["time"].dt.tz_localize('Europe/Zurich', ambiguous='NaT', nonexistent='NaT')
     #df["time"] = df["time"].dt.tz_localize(None)
-    df.columns = ["time", "temp_2m","is_day", "precipitation(mm)", "wind_speed_10m", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"]
+    df.columns = [
+        "time", "temp_2m","is_day", "precipitation(mm)", "wind_speed_10m", 
+        "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", 
+        "cloud_cover_high", "global_tilted_irradiance", "diffuse_radiation",
+        "direct_radiation"
+        ]
     return df
 
 
@@ -140,7 +145,12 @@ print(f"Verlorene Stundenwerte: {verlust} ({verlust_prozent:.1f}%)\n")
 master_df = master_df.rename(columns={"Zeitabstand_Stunde": "Uhrzeit"})
 
 print("Letze 5 Zeilen der Master-Tabelle:")
-kontroll_spalten = ["time","leistung_mittel", "leistung_median", "temp_2m","is_day", "precipitation(mm)", "wind_speed_10m", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"]
+kontroll_spalten = [
+    "time","leistung_mittel", "leistung_median", "temp_2m","is_day", 
+    "precipitation(mm)", "wind_speed_10m", "cloud_cover_total", 
+    "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", 
+    "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"
+    ]
 print(master_df[kontroll_spalten].tail())
 
 
@@ -153,7 +163,12 @@ for col in master_df.columns:
             master_df[col] = master_df[col].dt.tz_localize(None)
 
 print("Statistische Übersicht der relevanten Spalten:")
-statistik_spalten = ["leistung_mittel", "leistung_median", "temp_2m","is_day", "precipitation(mm)", "wind_speed_10m", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"]
+statistik_spalten = [
+    "leistung_mittel", "leistung_median", "temp_2m","is_day", 
+    "precipitation(mm)", "wind_speed_10m", "cloud_cover_total", 
+    "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", 
+    "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"
+]
 print(master_df[statistik_spalten].describe())
 
 master_df.to_csv("solar_und_wetter_merged.csv", index=False)

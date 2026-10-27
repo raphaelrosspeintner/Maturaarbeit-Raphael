@@ -35,7 +35,7 @@ master_df["Stunde"] = master_df["Uhrzeit"].dt.hour
 master_df["Monat"] = master_df["Uhrzeit"].dt.month
 
 klare_tage = master_df[master_df["cloud_cover_total"] < 15]
-tagesprofil = klare_tage.groupby("Stunde")["leistung_w"].agg(["mean", "median", "count"])
+tagesprofil = klare_tage.groupby("Stunde")["leistung_median"].agg(["mean", "median", "count"])
 print(tagesprofil)
 
 plt.figure(figsize=(10, 5))
@@ -63,7 +63,7 @@ print()
 
 print("Wie beinflussen die Wetterdaten die Solarproduktion?")
 
-leistung_korr: pd.Series = korrelations_matrix["leistung_w"].sort_values(ascending=False)
+leistung_korr: pd.Series = korrelations_matrix["leistung_median"].sort_values(ascending=False)
 print(f"{'Faktor':<30} {'Korrelation':<15} {'Interpretation':<30}\n")
 for faktor, wert in leistung_korr.items():
     wert_gerundet = round(wert, 4)
@@ -92,14 +92,14 @@ print()
 
 #fig, achsen = plt.subplots(1, 2, figsize=(12, 5))
 
-#sns.scatterplot(data=df_numerisch,x="cloud_cover_low", y="leistung_w", alpha=0.15, s=8, ax=achsen[0])
+#sns.scatterplot(data=df_numerisch,x="cloud_cover_low", y="leistung_median", alpha=0.15, s=8, ax=achsen[0])
 
 #achsen[0].set_title("Alle Daten (inkl. Nacht)")
 #achsen[0].set_xlabel("Wolkenbedeckung (low) [%]")
 #achsen[0].set_ylabel("Leistung [W]")
 
-#df_tag_check = df_numerisch[df_numerisch["leistung_w"] > 0]
-#sns.scatterplot(data=df_tag_check,x="cloud_cover_low", y="leistung_w", alpha=0.15, s=8, ax=achsen[1])
+#df_tag_check = df_numerisch[df_numerisch["leistung_median"] > 0]
+#sns.scatterplot(data=df_tag_check,x="cloud_cover_low", y="leistung_median", alpha=0.15, s=8, ax=achsen[1])
 #achsen[1].set_title("Nur Tagesdaten")
 ##achsen[1].set_xlabel("Wolkenbedeckung (low) [%]")
 #achsen[1].set_ylabel("Leistung [W]")
@@ -114,10 +114,10 @@ print(f"{'Faktor':<30} {'Spearmanr':<15} {'P-Wert':<15}\n")
 
 spearman_ergebnisse = {}
 for spalte in df_numerisch.columns:
-    if spalte == "leistung_w":
+    if spalte == "leistung_median":
         continue
-    gemeinsam = df_numerisch[[spalte, "leistung_w"]].dropna()
-    korr, p_wert = spearmanr(gemeinsam[spalte], gemeinsam["leistung_w"])
+    gemeinsam = df_numerisch[[spalte, "leistung_median"]].dropna()
+    korr, p_wert = spearmanr(gemeinsam[spalte], gemeinsam["leistung_median"])
     spearman_ergebnisse[spalte] = korr
     print(f"{spalte:<30} {korr:>+.4f}        {p_wert:.2e}")
 
@@ -130,8 +130,8 @@ stufe_2 = master_df[master_df["global_tilted_irradiance"] > 20].copy()
 verschattungsgrenze = 14
 stufe_3 = stufe_2[stufe_2["Stunde"] >= verschattungsgrenze].copy()
 
-mindest_schwelle = stufe_3["leistung_w"].quantile(0.05)
-stufe_4 = stufe_3[stufe_3["leistung_w"] >= mindest_schwelle].copy()
+mindest_schwelle = stufe_3["leistung_median"].quantile(0.05)
+stufe_4 = stufe_3[stufe_3["leistung_median"] >= mindest_schwelle].copy()
 
 print(f"Stufe 1: Alle Daten: {len(stufe_1):,} Zeilen")
 print(f"Stufe 2: Global Tilting Irradiance > 20: {len(stufe_2):,} Zeilen")
@@ -139,7 +139,11 @@ print(f"Stufe 3: Nach Verschattungsgrenze: {len(stufe_3):,} Zeilen")
 print(f"Stufe 4: Über Mindestschwelle: {len(stufe_4):,} Zeilen")
 print()
 
-wetter_spalten = ["temp_2m", "precipitation(mm)", "wind_speed_10m", "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"]
+wetter_spalten = [
+    "temp_2m", "precipitation(mm)", "wind_speed_10m", "cloud_cover_total",
+    "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", 
+    "global_tilted_irradiance", "diffuse_radiation", "direct_radiation"
+]
 
 def berechne_korrelation(df, name):
     print(f"--- {name} (n={len(df):,}) ---")

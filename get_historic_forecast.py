@@ -17,7 +17,10 @@ params = {
 	"longitude": 8.440001,
 	"start_date": "2025-06-01",
 	"end_date": "2026-10-17",
-	"hourly": ["temperature_2m", "wind_speed_10m", "cloud_cover_high", "cloud_cover_mid", "cloud_cover_low", "cloud_cover", "precipitation", "global_tilted_irradiance_instant", "direct_radiation_instant", "diffuse_radiation_instant"],
+	"hourly": [
+        "temperature_2m", "wind_speed_10m", "cloud_cover_high", "cloud_cover_mid", 
+        "cloud_cover_low", "cloud_cover", "precipitation",
+        "global_tilted_irradiance_instant", "direct_radiation_instant", "diffuse_radiation_instant"],
 	"timezone": "Europe/Berlin",
 	"tilt": 37,
 	"azimuth": 61,

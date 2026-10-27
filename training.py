@@ -1,0 +1,77 @@
+import pandas as pd
+import numpy as np
+import pickle
+import matplotlib.pyplot as plt
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import TimeSeriesSplit, TimeSeriesSplit
+from sklearn.metrics import mean_absolute_error, r2_score
+
+DATEI = "solar_und_wetter_merged.csv"
+ZIEL = "leistung_median"
+FEATURES = [
+    "temp_2m", "is_day", "precipitation(mm)", "wind_speed_10m",
+    "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid",
+    "cloud_cover_high", "global_tilted_irradiance",
+    "diffuse_radiation", "direct_radiation",
+    "Stunde", "Monat"
+]
+
+df=pd.read_csv(DATEI)
+df["Uhrzeit"] = pd.to_datetime(df["Uhrzeit"], format="mixed")
+df["Stunde"] = df["Uhrzeit"].dt.hour
+df["Monat"] = df["Uhrzeit"].dt.month
+df = df.sort_values("Uhrzeit").reset_index(drop=True)
+df = df.dropna(subset=FEATURES + [ZIEL])
+
+x = df[FEATURES]
+y = df[ZIEL]
+
+split = int(len(df) * 0.8)
+x_train, x_test = x.iloc[:split], x.iloc[split:]
+y_train, y_test = y.iloc[:split], y.iloc[split:]
+print(f"Trainingsdaten: {len(x_train):,} Zeilen, Testdaten: {len(x_test):,} Zeilen")
+print(f"Testzeitraum: {df['Uhrzeit'].iloc[split]} bis {df['Uhrzeit'].iloc[-1]}")
+
+modell = RandomForestRegressor(n_estimators=300, random_state=42, n_jobs=-1)
+modell.fit(x_train, y_train)
+
+prediction = modell.predict(x_test)
+mean = mean_absolute_error(y_test, prediction)
+r2 = r2_score(y_test, prediction)
+
+print(f"Mean Absolute Error: {mean:.1f} W")
+print(f"R² Score: {r2:.3f}")
+
+baseline = np.full(len(y_test), y_train.mean())
+baseline_error = mean_absolute_error(y_test, baseline)
+print(f"Baseline Mean Absolute Error: {baseline_error:.1f} W")
+
+tscv = TimeSeriesSplit(n_splits=5)
+print("\nCross-Validation:")
+for i, (train_index, test_index) in enumerate(tscv.split(x)):
+    m = RandomForestRegressor(n_estimators=300, random_state=42, n_jobs=-1)
+    m.fit(x.iloc[train_index], y.iloc[train_index])
+    p = m.predict(x.iloc[test_index])
+    print(f"Fold {i+1}: Mean Absolute Error: {mean_absolute_error(y.iloc[test_index], p):.1f} W, R² Score: {r2_score(y.iloc[test_index], p):.3f}")
+
+wichtig = pd.Series(modell.feature_importances_, index=FEATURES).sort_values()
+wichtig.plot(kind="barh", title="Feature Importance")
+plt.tight_layout()
+plt.savefig("feature_importance.png", dpi=150)
+plt.close()
+
+test_df = df.iloc[split:].copy()
+test_df["Predicted"] = prediction
+letzte = test_df.tail(24*7)
+plt.figure(figsize=(12, 5))
+plt.plot(letzte["Uhrzeit"], letzte[ZIEL], label="Gemessene Leistung")
+plt.plot(letzte["Uhrzeit"], letzte["Predicted"], label="Vorhergesagte Leistung")
+plt.legend()
+plt.title("Vorhersage vs. Messung (letzte 7 Tage)")
+plt.tight_layout()
+plt.savefig("vorhersage_vs_messung.png", dpi=150)
+plt.close()
+
+with open("solar_modell.pkl", "wb") as f:
+    pickle.dump({"modell": modell, "features": FEATURES}, f)
+print("Modell und Features wurden in 'solar_modell.pkl' gespeichert.")
