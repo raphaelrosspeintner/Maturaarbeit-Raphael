@@ -28,7 +28,7 @@ def ladesolar(pfad):
 
 solar_a = ladesolar("Solarzellen Daten/Solardaten 1. Juni 25 - 31. Mai 26.csv")
 solar_b = ladesolar("Solarzellen Daten/Solardaten 1. Mai 26 - 31. Juli 26.csv")
-solar_c = ladesolar("Solarzellen Daten/Solardaten 1. August - 17. Oktober.csv")
+solar_c = ladesolar("Solarzellen Daten/Solardaten 1. Nov 25 - 31. Okt 26.csv")
 df_solar = pd.concat([solar_a, solar_b, solar_c], ignore_index=True)
 df_solar = df_solar.drop_duplicates(subset=["Uhrzeit"]).sort_values("Uhrzeit").reset_index(drop=True)
 
@@ -36,7 +36,7 @@ df_solar = df_solar.drop_duplicates(subset=["Uhrzeit"]).sort_values("Uhrzeit").r
 print("Solardaten geladen und zusammengeführt:")
 print(f"Datei Juni 25 - Mai 26: {len(solar_a)} Zeilen, {solar_a['Uhrzeit'].min()} bis {solar_a['Uhrzeit'].max()}")
 print(f"Datei Mai 26 - Juli 26: {len(solar_b)} Zeilen, {solar_b['Uhrzeit'].min()} bis {solar_b['Uhrzeit'].max()}")
-print(f"Datei August 26 - Oktober 26: {len(solar_c)} Zeilen, {solar_c['Uhrzeit'].min()} bis {solar_c['Uhrzeit'].max()}")
+print(f"Datei November 25 - Oktober 26: {len(solar_c)} Zeilen, {solar_c['Uhrzeit'].min()} bis {solar_c['Uhrzeit'].max()}")
 duplikate = len(solar_a) + len(solar_b) + len(solar_c) - len(df_solar)
 print(f"Nach Zusammenführen: {len(df_solar)} Zeilen (davon {duplikate} Duplikate entfernt)")
 print(f"Gesamtzeitraum: {df_solar['Uhrzeit'].min()} bis {df_solar['Uhrzeit'].max()}\n")
@@ -81,9 +81,20 @@ df_solar_h = (df_solar.groupby("Zeitabstand_Stunde")["leistung_w"]
 df_solar_h["leistung_mittel"] = df_solar_h["leistung_mittel"].round(1)
 df_solar_h["leistung_median"] = df_solar_h["leistung_median"].round(1)
 
+print("\n--- DIAGNOSE ---")
+print(df_solar_h.groupby(df_solar_h["Zeitabstand_Stunde"].dt.to_period("M"))
+      .agg(stunden=("anzahl_messwerte", "count"),
+           messwerte_median=("anzahl_messwerte", "median"),
+           messwerte_max=("anzahl_messwerte", "max")))
+
+df_solar_h["datenquelle"] = "dicht"
+df_solar_h.loc[df_solar_h["anzahl_messwerte"] < 5, "datenquelle"] = "stunde"
 vor_filter = len(df_solar_h)
-df_solar_h = df_solar_h[df_solar_h["anzahl_messwerte"] >= 30]
-print(f"Stundenwerte: {vor_filter}, davon verworfen (< 30 Messwerte): {vor_filter - len(df_solar_h)}")
+ist_stundenwert = df_solar_h["anzahl_messwerte"] == 1
+ist_dicht_ok = df_solar_h["anzahl_messwerte"] >= 5
+df_solar_h = df_solar_h[ist_stundenwert | ist_dicht_ok].copy()
+print(f"Stundenwerte: {vor_filter}, davon verworfen (2-4 Messwerte): {vor_filter - len(df_solar_h)}")
+print(df_solar_h["datenquelle"].value_counts())
 
 
 #def lade_wetter_15min(pfad):
@@ -115,8 +126,8 @@ def lade_wetter_1h(pfad):
 #df_wetter_15min = df_wetter_15min.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
 
 wetter_1h_a = lade_wetter_1h("Wetter Daten/Wetter hourly Forecast 6h _ 1.6.25 - 17.10.26 .csv")
-#wetter_1h_b = lade_wetter_1h("Wetter Daten/Wetter Daten 1h 1. August - 17. Oktober.csv")
-df_wetter_hourly = pd.concat([wetter_1h_a], ignore_index=True)
+wetter_1h_b = lade_wetter_1h("Wetter Daten/Wetter hourly Forecast 6h _ 18.10.26 - 29.10.26.csv")
+df_wetter_hourly = pd.concat([wetter_1h_a, wetter_1h_b], ignore_index=True)
 df_wetter_hourly = df_wetter_hourly.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
 
 #nat_15min = df_wetter_15min["time"].isna().sum()
