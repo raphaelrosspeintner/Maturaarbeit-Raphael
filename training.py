@@ -29,7 +29,12 @@ df["sonnen_azimuth"] = pos["azimuth"].values
 df["sonnen_elevation"] = pos["elevation"].values
 
 #df = df.sort_values("Uhrzeit").reset_index(drop=True)
-df = df.dropna(subset=FEATURES + [ZIEL])
+START_DATUM = "2026-01-01"
+df = df[df["Uhrzeit"] >= START_DATUM]
+df = df[~df["Uhrzeit"].between("2026-08-08", "2026-08-13")]
+df = df.dropna(subset=FEATURES + [ZIEL]).reset_index(drop=True)
+print(f"Daten ab {START_DATUM}: {len(df):,} Zeilen")
+
 
 x = df[FEATURES]
 y = df[ZIEL]
