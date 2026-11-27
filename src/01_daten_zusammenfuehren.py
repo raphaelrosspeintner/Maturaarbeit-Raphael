@@ -125,8 +125,8 @@ def lade_wetter_1h(pfad):
 #df_wetter_15min = pd.concat([wetter_15_a, wetter_15_b], ignore_index=True)
 #df_wetter_15min = df_wetter_15min.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
 
-wetter_1h_a = lade_wetter_1h("Wetter Daten/Wetter hourly Forecast 6h _ 1.6.25 - 17.10.26 .csv")
-wetter_1h_b = lade_wetter_1h("Wetter Daten/Wetter hourly Forecast 6h _ 18.10.26 - 29.10.26.csv")
+wetter_1h_a = lade_wetter_1h("Daten/Wetter Daten/Wetter hourly Forecast 6h _ 1.6.25 - 17.10.26 .csv")
+wetter_1h_b = lade_wetter_1h("Daten/Wetter Daten/Wetter hourly Forecast 6h _ 18.10.26 - 29.10.26.csv")
 df_wetter_hourly = pd.concat([wetter_1h_a, wetter_1h_b], ignore_index=True)
 df_wetter_hourly = df_wetter_hourly.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
 
