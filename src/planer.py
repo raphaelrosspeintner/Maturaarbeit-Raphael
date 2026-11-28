@@ -402,7 +402,7 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
                 ohne_platz.append((a["id"], "Abhängigkeit nicht auflösbar"))
             break
 
-    return plan, ohne_platz
+    return plan, ohne_platz, verfuegbar
 
 
 
@@ -456,7 +456,7 @@ if __name__ == "__main__":
              + [0]*6 + [300, 900, 1800, 2800, 3600, 4000, 4200, 4000, 3600, 2800,
                         1800, 900, 300] + [0]*5
 
-    prognose = [w / 4 for w in prognose]
+    #prognose = [w / 4 for w in prognose]
     auftraege = [
         erstelle_auftrag("Waschmaschine", "Baumwolle Eco 60 °C (8 kg)", 1),
         erstelle_auftrag("Geschirrspüler", "Normal 50 °C", 1),
@@ -473,10 +473,14 @@ if __name__ == "__main__":
 
     for modus_netz in ("alle_platz", "wenig_netz"):
         print(f"\n===== Netz-Modus: {modus_netz} =====")
-        plan, ohne = plane(auftraege, prognose, aktuelle_stunde=8,
+        plan, ohne, rest = plane(auftraege, prognose, aktuelle_stunde=8,
                            modus="solar", modus_netz=modus_netz)
         drucke_plan(plan, ohne)
 
-    print("\nKochfenster Grosses Feld (2200 W):")
-    for s, e, d in finde_fenster(2200, prognose, ab_stunde=8)[:3]:
-        print(f"  {zeit_text(s)} bis {zeit_text(e)} ({d} h)")
+        print("\nKochfenster Grosses Feld (2200 W):")
+        schwelle = MIN_SOLARANTEIL if modus_netz =="wenig_netz" else 0.3
+        fenster = finde_fenster(2200, rest, ab_stunde=8, min_solaranteil=schwelle)
+        if not fenster:
+            print(" Kein Passendes Fenster gefunden.")
+        for s, e,d in fenster[:3]:
+            print(f"  {zeit_text(s)} bis {zeit_text(e)} ({d} h)")
