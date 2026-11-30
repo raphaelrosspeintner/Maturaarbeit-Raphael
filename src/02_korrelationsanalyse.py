@@ -9,11 +9,11 @@ import statsmodels.api as sm
 from statsmodels.formula.api import ols
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 import pickle
+from solar_konfiguration import SOLAR_SKALIERUNG
 
-
-datei = "solar_und_wetter_merged.csv"
+datei = "daten/verarbeitet/solar_und_wetter_merged_v2.csv"
 master_df: DataFrame = pd.read_csv(datei)
-print(f"Datei geladen: {datei} ({len(master_df):,} Zeilen)\n")
+print(f"Datei geladen: {datei} ({len(master_df):,} Zeilen), Solarwerte skaliert x{SOLAR_SKALIERUNG}\n")
 
 
 
@@ -41,15 +41,17 @@ print(tagesprofil)
 plt.figure(figsize=(10, 5))
 plt.plot(tagesprofil.index, tagesprofil["mean"], marker="o")
 plt.xlabel("Stunde des Tages")
-plt.ylabel("Durchschnittliche Leistung [W]")
+plt.ylabel("Durchschnittliche Solarleistung [W, skaliert]")
 plt.title("Tagesprofil an klaren Tagen")
 plt.grid(True)
-plt.savefig("tagesprofil_verschattung.png", dpi=300)
+plt.savefig("ergebnisse/tagesprofil_verschattung_v2.png", dpi=300)
 plt.show(block=False)
 
 
 
 df_numerisch: DataFrame = master_df.select_dtypes(include=[np.number])
+df_numerisch = df_numerisch.drop(columns=["solar_skaliierung"], errors="ignore")
+
 
 print(f"Numerische Spalten gefunden: {df_numerisch.shape[1]}\n")
 for spalte in df_numerisch.columns:
@@ -166,7 +168,7 @@ res_4 = berechne_korrelation(stufe_4, "Stufe 4: final")
 vergleich = pd.DataFrame({"Stufe1_alle": res_1, "Stufe2_global_tilted_irradiance20": res_2, "Stufe3_ohne_Verschattung": res_3, "Stufe4_final": res_4})
 print("Vergleich aller Filterstufen:")
 print(vergleich)
-vergleich.to_csv("Korrelations_vergleich_filterstufen.csv")
+vergleich.to_csv("daten/verarbeitet/Korrelations_vergleich_filterstufen_v2.csv")
 print()
 
 stufe_4["performance_ratio"] = stufe_4["leistung_median"] / stufe_4["global_tilted_irradiance"]
@@ -220,7 +222,7 @@ print(model_wolken_gti.params)
 print()
 
 
-with open("korrelationsanalyse_model.pkl", "wb") as datei:
+with open("modelle/korrelationsanalyse_model.pkl", "wb") as datei:
     pickle.dump(model, datei)
 
 print("Modell gespeichert: korrelationsanalyse_model.pkl")

@@ -1,8 +1,11 @@
 import streamlit as st
 import pandas as pd
-
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from solar_konfiguration import SOLAR_SKALIERUNG
 from geraete import GERAETE, KONFLIKT_GRUPPEN
 from planer import (erstelle_auftrag, plane, finde_fenster, zeit_text, MIN_SOLARANTEIL)
+from prognose import hole_live_prognose
 
 def dauer_text(dauer_h):
     gesamt_min = int(round(dauer_h * 60))
@@ -63,18 +66,28 @@ def schneide_fenster(fenster, belegt):
 
 st.set_page_config(page_title="SmartHome Planer", layout="wide")
 st.title("Solar-Planer für den Haushalt")
+st.caption(f"Solarwerte und Prognose sind künstlich skaliert (Faktor {SOLAR_SKALIERUNG}); Geräteverbräuche bleiben reale Vergleichswerte.")
 
-# ---------- Prognose (vorerst erfunden) ----------
-prognose = ([0]*6 + [200, 600, 1200, 2000, 2800, 3200, 3400, 3200, 2800,
-                     2000, 1200, 600, 200] + [0]*5
-            + [0]*6 + [300, 900, 1800, 2800, 3600, 4000, 4200, 4000, 3600,
-                       2800, 1800, 900, 300] + [0]*5)
+#----------Prognose laden------------
+@st.cache_data(ttl=3600, show_spinner=False)
+def lade_prognose():
+    return hole_live_prognose(tage=2)
+
+try:
+    with st.spinner("Live-Solarprognose wird geladen …"):
+        prognose = lade_prognose()
+except Exception as fehler:
+    st.error(
+        "Die Live-Prognose konnte nicht geladen werden. Prüfe die Internetverbindung - Details: " + str(fehler)
+    )
+    st.stop()
+
 
 # ---------- Seitenleiste: Einstellungen ----------
 st.sidebar.header("Einstellungen")
 modus = st.sidebar.selectbox("Planungsmodus", ["solar", "frueh"])
 modus_netz = st.sidebar.selectbox("Netz-Modus", ["wenig_netz", "alle_platz"])
-start_h = st.sidebar.slider("Aktuelle Stunde", 0, 23, 8)
+start_h = st.sidebar.slider("Aktuelle Stunde", 0, 23, datetime.now(ZoneInfo("Europe/Zurich")).hour)
 
 # ---------- Auftragsliste im Session-State ----------
 if "auftraege" not in st.session_state:
@@ -305,14 +318,14 @@ if st.session_state.plan_fertig:
                        "Start": zeit_text(e["start_h"]),
                        "Ende": zeit_text(e["ende_h"]),
                        "Dauer": dauer_text(e["ende_h"] - e["start_h"]),
-                       "Solar (Wh)": round(e["solar_wh"]),
+                       "Solar (Wh, skaliert)": round(e["solar_wh"]),
                        "Netz (Wh)": round(e["netz_wh"]),
                        "Solar %": round(e["solaranteil"] * 100)})
     for g, p, von, bis, leistung in gewaehlt:
         zeilen.append({"Gerät": g, "Programm": p,
                        "Start": zeit_text(von), "Ende": zeit_text(bis),
                        "Dauer": dauer_text(bis - von),
-                       "Solar (Wh)": round(leistung * (bis - von)),
+                       "Solar (Wh, skaliert)": round(leistung * (bis - von)),
                        "Netz (Wh)": 0, "Solar %": 100})
     zeilen.sort(key=lambda z: z["Start"])
 
@@ -320,13 +333,16 @@ if st.session_state.plan_fertig:
     if zeilen:
         df = pd.DataFrame(zeilen)
         st.dataframe(df, use_container_width=True)
-        st.metric("Solar gesamt (Wh)", int(df["Solar (Wh)"].sum()))
+        st.metric("Solar gesamt (Wh, skaliert)", int(df["Solar (Wh, skaliert)"].sum()))
         st.metric("Netz gesamt (Wh)", int(df["Netz (Wh)"].sum()))
 
     if ohne:
         st.warning("Kein Platz im Plan: " + ", ".join(f"{aid.rsplit('_', 1)[0]} ({g})" for aid, g in ohne))
 
     st.subheader("Prognose und verbleibende Solarleistung")
-    st.line_chart(pd.DataFrame({"Prognose": prognose, "Rest": rest}))
+    heute = pd.Timestamp.now(tz="Europe/Zurich").normalize().tz_localize(None)
+    zeiten = pd.date_range(start=heute, periods=len(prognose), freq="h")
+    tabelle = pd.DataFrame({"Prognose (W, skaliert)": list(prognose), "Rest (W, skaliert)": list(rest)}, index=zeiten)
+    st.line_chart(tabelle)
 
     #python -m streamlit run src/app.py

@@ -1,6 +1,6 @@
 import pandas as pd
 import matplotlib.pyplot as plt
-
+from solar_konfiguration import SOLAR_SKALIERUNG, skaliere_solarleistung
 
 def ladesolar(pfad):
     df = pd.read_csv(pfad)
@@ -23,12 +23,13 @@ def ladesolar(pfad):
         raise ValueError("Die CSV-Datei enthält keine Spalten für Zeit und Leistung.")
 
     zeit = zeit.dt.tz_localize(None)
-    out = pd.DataFrame({"Uhrzeit": zeit, "leistung_w": pd.to_numeric(leistung, errors='coerce')})
+    leistung = pd.to_numeric(leistung, errors="coerce")
+    out = pd.DataFrame({"Uhrzeit": zeit, "leistung_w": skaliere_solarleistung(leistung)})
     return out.dropna(subset=["leistung_w"]).sort_values("Uhrzeit").reset_index(drop=True)
 
-solar_a = ladesolar("Solarzellen Daten/Solardaten 1. Juni 25 - 31. Mai 26.csv")
-solar_b = ladesolar("Solarzellen Daten/Solardaten 1. Mai 26 - 31. Juli 26.csv")
-solar_c = ladesolar("Solarzellen Daten/Solardaten 1. Nov 25 - 31. Okt 26.csv")
+solar_a = ladesolar("daten/roh/Solarzellen Daten/Solardaten 1. Juni 25 - 31. Mai 26.csv")
+solar_b = ladesolar("daten/roh/Solarzellen Daten/Solardaten 1. Mai 26 - 31. Juli 26.csv")
+solar_c = ladesolar("daten/roh/Solarzellen Daten/Solardaten 1. Nov 25 - 31. Okt 26.csv")
 df_solar = pd.concat([solar_a, solar_b, solar_c], ignore_index=True)
 df_solar = df_solar.drop_duplicates(subset=["Uhrzeit"]).sort_values("Uhrzeit").reset_index(drop=True)
 
@@ -40,20 +41,20 @@ print(f"Datei November 25 - Oktober 26: {len(solar_c)} Zeilen, {solar_c['Uhrzeit
 duplikate = len(solar_a) + len(solar_b) + len(solar_c) - len(df_solar)
 print(f"Nach Zusammenführen: {len(df_solar)} Zeilen (davon {duplikate} Duplikate entfernt)")
 print(f"Gesamtzeitraum: {df_solar['Uhrzeit'].min()} bis {df_solar['Uhrzeit'].max()}\n")
-print("\nVerteilung der Leistungswerte (Rohdaten):")
+print(f"\nVerteilung der Solarleistung (skaliert x{SOLAR_SKALIERUNG}):")
 print(df_solar["leistung_w"].describe())
 print(df_solar["leistung_w"].quantile([0.5, 0.9, 0.99, 0.999]))
 
 plt.figure(figsize=(10, 5))
 df_solar["leistung_w"].hist(bins=200)
 plt.yscale("log")
-plt.xlabel("Leistung [W]")
+plt.xlabel("Sklaierte SOlarleistung [W]")
 plt.ylabel("Anzahl Messwerte (log)")
-plt.title("Verteilung der Leistungswerte (Rohdaten)")
-plt.savefig("verteilung_leistung.png", dpi=300)
+plt.title("Verteilung der Solarleistung (skaliert)")
+plt.savefig("ergebnisse/verteilung_leistung_v2.png", dpi=300)
 plt.close()
 
-GRENZE_W = 2000
+GRENZE_W = 2000 * SOLAR_SKALIERUNG
 
 vorher = len(df_solar)
 unplausibel = df_solar[(df_solar["leistung_w"] > GRENZE_W) | (df_solar["leistung_w"] < 0)].copy()
@@ -66,7 +67,7 @@ unplausibel["Datum"] = unplausibel["Uhrzeit"].dt.date
 print("\nEntfernte Werte pro Tag:")
 print(unplausibel.groupby("Datum")["leistung_w"].agg(["count", "max"]))
 
-unplausibel.to_csv("entfernte_ausreisser.csv", index=False)
+unplausibel.to_csv("daten/verarbeitet/entfernte_ausreisser_v2.csv", index=False)
 
 df_solar = df_solar[(df_solar["leistung_w"] >= 0) & (df_solar["leistung_w"] <= GRENZE_W)].copy()
 #df_solar["Zeitabstand_15min"] = df_solar["Uhrzeit"].dt.round('15min')
@@ -125,8 +126,8 @@ def lade_wetter_1h(pfad):
 #df_wetter_15min = pd.concat([wetter_15_a, wetter_15_b], ignore_index=True)
 #df_wetter_15min = df_wetter_15min.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
 
-wetter_1h_a = lade_wetter_1h("Daten/Wetter Daten/Wetter hourly Forecast 6h _ 1.6.25 - 17.10.26 .csv")
-wetter_1h_b = lade_wetter_1h("Daten/Wetter Daten/Wetter hourly Forecast 6h _ 18.10.26 - 29.10.26.csv")
+wetter_1h_a = lade_wetter_1h("daten/roh//Wetter Daten/Wetter hourly Forecast 6h _ 1.6.25 - 17.10.26 .csv")
+wetter_1h_b = lade_wetter_1h("daten/roh//Wetter Daten/Wetter hourly Forecast 6h _ 18.10.26 - 29.10.26.csv")
 df_wetter_hourly = pd.concat([wetter_1h_a, wetter_1h_b], ignore_index=True)
 df_wetter_hourly = df_wetter_hourly.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
 
@@ -182,10 +183,10 @@ statistik_spalten = [
 ]
 print(master_df[statistik_spalten].describe())
 
-master_df.to_csv("solar_und_wetter_merged.csv", index=False)
+master_df.to_csv("daten/verarbeitet/solar_und_wetter_merged_v2.csv", index=False)
 print(f"\nGespeichert: solar_und_wetter_merged.csv ({len(master_df):,} Zeilen)")
 print(f"Zeitbereich: {master_df['Uhrzeit'].min()} bis {master_df['Uhrzeit'].max()}")
-
+master_df["solar_skaliierung"] = SOLAR_SKALIERUNG
 #print("CSV-Dateien werden erstellt...")
 #chunk_size = 500000
 #total_rows = len(master_df)

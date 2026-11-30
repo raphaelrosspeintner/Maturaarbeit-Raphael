@@ -1,58 +1,24 @@
 import pickle
 import pandas as pd
-import numpy as np
-import openmeteo_requests
-import requests_cache
+
+from openmeteo_api import hole_wetterdaten
+
 from retry_requests import retry
 from pvlib import solarposition
+from solar_konfiguration import SOLAR_SKALIERUNG
+from pathlib import Path
 
 LATITUDE = 47.14514783161517
 LONGITUDE = 8.42662111072889
 ZEITZONE = "Europe/Zurich"
-MODELL_DATEI = "solar_modell.pkl"
-
-
-def hole_wetter_forecast(tage=3):
-    cache_session = requests_cache.CachedSession('.cache', expire_after=3600)
-    retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
-    openmeteo = openmeteo_requests.Client(session=retry_session)
-
-    url = "https://api.open-meteo.com/v1/forecast"
-    params = {
-        "latitude": 47.14,
-        "longitude": 8.440001,
-        "hourly": ["temperature_2m", "is_day", "precipitation",
-                   "wind_speed_10m", "cloud_cover",
-                   "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high",
-                   "global_tilted_irradiance", "diffuse_radiation",
-                   "direct_radiation"],
-        "timezone": "Europe/Berlin",
-        "forecast_days": tage,
-        "tilt": 37,
-        "azimuth": 61,
-    }
-    response = openmeteo.weather_api(url, params=params)[0]
-    hourly = response.Hourly()
-
-    daten = {
-        "Uhrzeit": pd.date_range(
-            start=pd.to_datetime(hourly.Time(), unit="s", utc=True),
-            end=pd.to_datetime(hourly.TimeEnd(), unit="s", utc=True),
-            freq=pd.Timedelta(seconds=hourly.Interval()),
-            inclusive="left"
-        ).tz_convert(response.Timezone().decode())
-    }
-
-    namen = ["temp_2m", "is_day", "precipitation(mm)", "wind_speed_10m",
-             "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid",
-             "cloud_cover_high", "global_tilted_irradiance",
-             "diffuse_radiation", "direct_radiation"]
-    for i, name in enumerate(namen):
-        daten[name] = hourly.Variables(i).ValuesAsNumpy()
-
-    df = pd.DataFrame(daten)
-    df["Uhrzeit"] = df["Uhrzeit"].dt.tz_localize(None)
-    return df
+MODELL_DATEI = "modelle/solar_modell.pkl"
+TRAININGS_FEATURES = [
+    "temp_2m", "is_day", "precipitation(mm)", "wind_speed_10m",
+    "cloud_cover_total", "cloud_cover_low", "cloud_cover_mid",
+    "cloud_cover_high", "global_tilted_irradiance", "diffuse_radiation",
+    "direct_radiation", "Stunde", "Monat", "sonnen_azimuth",
+    "sonnen_elevation",
+]
 
 
 def fuege_zeitfeatures_hinzu(df):
@@ -68,29 +34,43 @@ def fuege_zeitfeatures_hinzu(df):
 
 
 def lade_modell(pfad=MODELL_DATEI):
-    with open(pfad, "rb") as f:
-        inhalt = pickle.load(f)
-    return inhalt["modell"], inhalt["features"]
+    with open(pfad, "rb") as datei:
+        inhalt = pickle.load(datei)
+    features = inhalt["features"]  
+    if list(features) != TRAININGS_FEATURES:
+        raise ValueError("Die Modell-Features stimmen nicht mit den Trainings-Features überein.")
+    return inhalt["modell"], list(features)
 
 
 def berechne_prognose(tage=3):
     modell, features = lade_modell()
-    df = hole_wetter_forecast(tage)
+    df = hole_wetterdaten(tage)
     df = fuege_zeitfeatures_hinzu(df)
 
-    fehlend = [f for f in features if f not in df.columns]
+    fehlend = [name for name in features if name not in df.columns]
     if fehlend:
-        raise ValueError(f"Fehlende Features: {fehlend}")
+        raise ValueError(f"Fehlende Wetter-Features: {fehlend}")
 
     df = df.dropna(subset=features).reset_index(drop=True)
-    df["leistung_prognose"] = modell.predict(df[features])
-    df["leistung_prognose"] = df["leistung_prognose"].clip(lower=0).round(1)
+    werte = pd.Series(modell.predict(df[features]), index=df.index)
+    df["leistung_prognose"] = werte.clip(lower=0).round(1)
     return df
 
+
+def hole_live_prognose(tage=3):
+    df = berechne_prognose(tage)
+    if df.empty:
+        raise ValueError("Open-Meteo lieferte keine verwendbaren Prognosestunden.")
+
+    start = df["Uhrzeit"].min().normalize()
+    ende = start + pd.Timedelta(days=tage)
+    stunden = pd.date_range(start=start, end=ende, freq="h", inclusive="left")
+    werte = df.set_index("Uhrzeit")["leistung_prognose"].reindex(stunden)
+    return werte.fillna(0).tolist()
 
 if __name__ == "__main__":
     prognose = berechne_prognose()
     print(prognose[["Uhrzeit", "global_tilted_irradiance", "cloud_cover_total",
                     "leistung_prognose"]].to_string(index=False))
-    prognose.to_csv("prognose_aktuell.csv", index=False)
+    prognose.to_csv("daten/verarbeitet/prognose_aktuell_v2.csv", index=False)
     print(f"\nGespeichert: prognose_aktuell.csv ({len(prognose)} Stunden)")

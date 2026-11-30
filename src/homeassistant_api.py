@@ -2,6 +2,7 @@ import os
 import requests
 import pandas as pd
 from dotenv import load_dotenv
+from solar_konfiguration import skaliere_solarleistung
 
 load_dotenv()
 
@@ -33,7 +34,7 @@ def hole_aktuelle_leistung():
 
     return {
         "zeit": pd.to_datetime(daten["last_changed"]).tz_convert("Europe/Zurich"),
-        "leistung_w": float(Messwert),
+        "leistung_w": skaliere_solarleistung(float(Messwert)),
     }
 
 
@@ -56,7 +57,7 @@ def hole_verlauf(start, ende):
 
     df = pd.DataFrame(rohdaten[0])
     df = df[~df["state"].isin(["unavailable", "unknown"])].copy()
-    df["leistung_w"] = df["state"].astype(float)
+    df["leistung_w"] = skaliere_solarleistung(df["state"].astype(float))
     df["zeit"] = pd.to_datetime(df["last_updated"], utc=True, format="ISO8601").dt.tz_convert("Europe/Zurich")
     return df[["zeit", "leistung_w"]]
 
@@ -66,7 +67,7 @@ if __name__ == "__main__":
     if wert is None:
         print("Keine Live-Daten verfügbar (Panels evtl. ausgefallen).")
     else:
-        print(f"{wert['zeit']}: {wert['leistung_w']} W")
+        print(f"{wert['zeit']}: {wert['leistung_w']} W (skaliert)")
 
     verlauf = hole_verlauf("2026-11-22T17:00:00.000Z", "2026-11-22T20:00:00.000Z")
     if verlauf is not None:

@@ -5,8 +5,10 @@ import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import TimeSeriesSplit, TimeSeriesSplit
 from sklearn.metrics import mean_absolute_error, r2_score
+from solar_konfiguration import SOLAR_SKALIERUNG
 
-DATEI = "solar_und_wetter_merged.csv"
+
+DATEI = "daten/verarbeitet/solar_und_wetter_merged_v2.csv"
 ZIEL = "leistung_median"
 FEATURES = [
     "temp_2m", "is_day", "precipitation(mm)", "wind_speed_10m",
@@ -76,7 +78,7 @@ for i, (train_index, test_index) in enumerate(tscv.split(x)):
 wichtig = pd.Series(modell.feature_importances_, index=FEATURES).sort_values()
 wichtig.plot(kind="barh", title="Feature Importance")
 plt.tight_layout()
-plt.savefig("feature_importance.png", dpi=150)
+plt.savefig("ergebnisse/feature_importance_v2.png", dpi=150)
 plt.close()
 
 test_df = df.iloc[split:].copy()
@@ -86,16 +88,16 @@ test_df["Fehler"] = (test_df[ZIEL] - test_df["Predicted"]).abs()
 print("\nMAE pro Monat:")
 print(test_df.groupby("Monat")["Fehler"].mean().round(1))
 
-letzte = test_df.tail(24*7)
+letzte = test_df.tail(24*31)
 plt.figure(figsize=(12, 5))
 plt.plot(letzte["Uhrzeit"], letzte[ZIEL], label="Gemessene Leistung")
 plt.plot(letzte["Uhrzeit"], letzte["Predicted"], label="Vorhergesagte Leistung")
 plt.legend()
 plt.title("Vorhersage vs. Messung (letzte 7 Tage)")
 plt.tight_layout()
-plt.savefig("vorhersage_vs_messung.png", dpi=150)
+plt.savefig("ergebnisse/vorhersage_vs_messung_v5.png", dpi=150)
 plt.close()
 
-with open("solar_modell.pkl", "wb") as f:
-    pickle.dump({"modell": modell, "features": FEATURES}, f)
+with open("modelle/solar_modell.pkl", "wb") as f:
+    pickle.dump({"modell": modell, "features": FEATURES, "solar_skaliierung": SOLAR_SKALIERUNG}, f)
 print("Modell und Features wurden in 'solar_modell.pkl' gespeichert.")
