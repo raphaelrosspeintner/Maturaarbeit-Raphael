@@ -4,7 +4,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from solar_konfiguration import SOLAR_SKALIERUNG
 from geraete import GERAETE, KONFLIKT_GRUPPEN
-from planer import (erstelle_auftrag, plane, finde_fenster, zeit_text, MIN_SOLARANTEIL, abziehen, verbrauch_pro_stunde)
+from planer import (erstelle_auftrag, plane, finde_fenster, solar_energie, zeit_text, MIN_SOLARANTEIL, abziehen, konflikte)
 from prognose import hole_live_prognose
 import math
 
@@ -61,12 +61,13 @@ st.caption(f"Solarwerte und Prognose sind künstlich skaliert (Faktor {SOLAR_SKA
 
 #----------Prognose laden------------
 @st.cache_data(ttl=3600, show_spinner=False)
-def lade_prognose():
+def lade_prognose(datum_schluessel):
     return hole_live_prognose(tage=2)
 
 try:
     with st.spinner("Live-Solarprognose wird geladen …"):
-        prognose, fehlende_stunden = lade_prognose()
+        datum_schluessel = datetime.now(ZoneInfo("Europe/Zurich")).date().isoformat()
+        prognose, fehlende_stunden = lade_prognose(datum_schluessel)
     if fehlende_stunden:
         st.warning(f"{fehlende_stunden} Prognosestunden fehlen und wurden mit 0 W ersetzt.")
 
@@ -81,9 +82,12 @@ except Exception as fehler:
 st.sidebar.header("Einstellungen")
 modus = st.sidebar.selectbox("Planungsmodus", ["solar", "frueh"])
 modus_netz = st.sidebar.selectbox("Netz-Modus", ["wenig_netz", "alle_platz"])
-aktuelle_stunde = datetime.now(ZoneInfo("Europe/Zurich")).hour
-start_h = st.sidebar.slider("Aktuelle Stunde", 0, 23, aktuelle_stunde)
-st.sidebar.caption(f"Plan gilt ab Stunde {start_h:02d}:00.")
+jetzt = datetime.now(ZoneInfo("Europe/Zurich"))
+aktuelle_stunde = jetzt.hour + jetzt.minute / 60
+start_h = math.ceil(aktuelle_stunde * 6) / 6
+
+st.sidebar.caption(f"Plan gilt ab {zeit_text(start_h)}.")
+aktuelle_einstellungen = (modus, modus_netz, start_h)
 
 # ---------- Auftragsliste im Session-State ----------
 if "auftraege" not in st.session_state:
@@ -123,7 +127,7 @@ if not fenster_suchen:
     prio = c4.selectbox("Priorität", ["hoch", "normal", "niedrig"], index=1)
     wunsch_an = c5.checkbox("Wunschzeit setzen")
     if wunsch_an:
-        wunsch = c5.slider("Wunschzeit (Stunde)", 0, 23, 12)
+        wunsch = c5.slider("Wunschzeit", 0, 47, 12, format_func=zeit_text)
 
 beziehung = None
 if geraet == "Trockner" and not fenster_suchen:
@@ -177,6 +181,13 @@ def plan_verwerfen():
 if "plan_fertig" not in st.session_state:
     st.session_state.plan_fertig = False
 
+if (
+    st.session_state.plan_fertig
+    and st.session_state.get("plan_einstellungen") != aktuelle_einstellungen
+):
+    st.session_state.plan_fertig = False
+    st.info("Die Einstellungen wurden geändert. Bitte den Plan neu berechnen.")
+
 zu_loeschen = None
 for i, a in enumerate(st.session_state.auftraege):
     with st.expander(f"{a['geraet']}: {a['programm']} ({dauer_text(a['dauer_h'])}, Prio {a['prioritaet']})"):
@@ -189,8 +200,9 @@ for i, a in enumerate(st.session_state.auftraege):
                                   key=f"wan_{a['id']}")
         neue_wunsch = None
         if wunsch_an_e:
-            neue_wunsch = e2.slider("Stunde", 0, 23,
+            neue_wunsch = e2.slider("Wunschzeit", 0, 47,
                                     int(wunsch_alt) if wunsch_alt is not None else 12,
+                                    format_func=zeit_text,
                                     key=f"wsl_{a['id']}")
         neue_dauer = a["dauer_h"]
         if GERAETE[a["geraet"]]["typ"] not in ("fix", "kurz"):
@@ -269,11 +281,12 @@ if (st.session_state.auftraege or st.session_state.fenster_geraete) and st.butto
     st.session_state.ohne = ohne
     st.session_state.rest = rest
     st.session_state.plan_fertig = True
+    st.session_state.plan_einstellungen = aktuelle_einstellungen
 
 if st.session_state.plan_fertig:
     planer = st.session_state.planer
     ohne = st.session_state.ohne
-    rest = st.session_state.rest
+    rest = list(st.session_state.rest)
     schwelle = MIN_SOLARANTEIL if modus_netz == "wenig_netz" else 0.3
 
     # ---------- Zeitfenster wählen ----------
@@ -281,18 +294,17 @@ if st.session_state.plan_fertig:
     if st.session_state.fenster_geraete:
         st.subheader("Vorgeschlagene Zeitfenster")
 
-        belegt_alle = [(e["geraet"], e["start_h"], e["ende_h"])
-                       for e in planer.values() if e["start_h"] is not None]
+        belegt_plan = {
+            f"fix_{aid}": eintrag
+            for aid, eintrag in planer.items()
+            if eintrag["start_h"] is not None
+        }
 
         for f in st.session_state.fenster_geraete:
             leistung = leistung_von(f["geraet"], f["programm"])
             fenster = finde_fenster(leistung, rest, ab_stunde=start_h,
                                     min_solaranteil=schwelle)
-
-            partner = konflikt_partner(f["geraet"])
-            belegt = [(g_, s_, e_) for g_, s_, e_ in belegt_alle if g_ in partner]
-            fenster, _ = schneide_fenster(fenster, belegt)
-
+            
             st.write(f"**{f['geraet']}** ({f['programm']}, {leistung:.0f} W)")
 
             if not fenster:
@@ -302,7 +314,7 @@ if st.session_state.plan_fertig:
             optionen = [f"{zeit_text(s)} bis {zeit_text(e)} (bis zu {dauer_text(d)})"
                         for s, e, d in fenster]
             wahl = st.radio("Fenster wählen", optionen, key=f"wahl_{f['id']}")
-            s, e, d = fenster[optionen.index(wahl)]
+            s, e, _ = fenster[optionen.index(wahl)]
 
             c_a, c_b = st.columns(2)
             von_start = math.ceil(s * 2 - 1e-9)
@@ -322,17 +334,26 @@ if st.session_state.plan_fertig:
                                     format_func=zeit_text,
                                     key=f"bis_{f['id']}_{s}")
 
-            echte_kollisionen = [(g_, s_, e_) for g_, s_, e_ in belegt
-                                 if not (bis <= s_ or von >= e_)]
-            if echte_kollisionen:
-                zeilen_k = [f"{g_} ({zeit_text(s_)} bis {zeit_text(e_)})"
-                            for g_, s_, e_ in sorted(echte_kollisionen, key=lambda k: k[1])]
-                st.warning("Komplikation: Überschneidung mit " + ", ".join(zeilen_k)
-                           + ". Bitte wähle einen anderen Zeitraum.")
+            kandidat = {"geraet": f["geraet"], "programm": f["programm"], "dauer_h": bis - von}
 
+            if konflikte(kandidat, von, belegt_plan):
+                st.warning(
+                    "Dieser Zeitraum überschneidet sich mit einem anderen "
+                    "Auftrag oder überschreitet die Gerätekapa­zität. "
+                    "Bitte wähle einen anderen Zeitraum."
+                )
+                continue
+
+            gesamt_wh = leistung * (bis - von)
+            solar_wh = solar_energie(von, leistung, bis - von, rest)
             abziehen(rest, von, leistung, bis - von)
-            gewaehlt.append((f["geraet"], f["programm"], von, bis, leistung))
-            belegt_alle.append((f["geraet"], von, bis))
+            gewaehlt.append((f["geraet"], f["programm"], von, bis, solar_wh, gesamt_wh - solar_wh))
+            belegt_plan[f["id"]] = {
+                "geraet": f["geraet"],
+                "programm": f["programm"],
+                "start_h": von,
+                "ende_h": bis,
+            }
 
     # ---------- Ergebnis ----------
     zeilen = []
@@ -343,26 +364,27 @@ if st.session_state.plan_fertig:
                        "Start": zeit_text(e["start_h"]),
                        "Ende": zeit_text(e["ende_h"]),
                        "Dauer": dauer_text(e["ende_h"] - e["start_h"]),
-                       "Solar (Wh, skaliert)": round(e["solar_wh"]),
-                       "Netz (Wh)": round(e["netz_wh"]),
-                       "Solar %": round(e["solaranteil"] * 100),
+                       "Solar (Wh, skaliert)": e["solar_wh"],
+                       "Netz (Wh)": e["netz_wh"],
+                       "Solar %": e["solaranteil"] * 100,
                        "_start": e["start_h"]})
-    for g, p, von, bis, leistung in gewaehlt:
+    for g, p, von, bis, solar_wh, netz_wh in gewaehlt:
+        gesamt = solar_wh + netz_wh
         zeilen.append({"Gerät": g, "Programm": p,
                        "Start": zeit_text(von), "Ende": zeit_text(bis),
                        "Dauer": dauer_text(bis - von),
-                       "Solar (Wh, skaliert)": round(leistung * (bis - von)),
-                       "Netz (Wh)": 0, "Solar %": 100,
+                       "Solar (Wh, skaliert)": solar_wh,
+                       "Netz (Wh)": netz_wh, 
+                       "Solar %": solar_wh / gesamt * 100 if gesamt > 0 else 0,
                        "_start": von})
-    zeilen.sort(key=lambda z: z["Start"])
-    df = pd.DataFrame(zeilen).drop(columns=["_start"])
+    zeilen.sort(key=lambda z: z["_start"])
 
     st.subheader("Ergebnis")
     if zeilen:
         df = pd.DataFrame(zeilen).drop(columns=["_start"])
-        st.dataframe(df, use_container_width=True)
-        st.metric("Solar gesamt (Wh, skaliert)", int(df["Solar (Wh, skaliert)"].sum()))
-        st.metric("Netz gesamt (Wh)", int(df["Netz (Wh)"].sum()))
+        st.dataframe(df.style.format({"Solar (Wh, skaliert)": "{:,.0f}", "Netz (Wh)": "{:,.0f}", "Solar %": "{:.0f}%"}))
+        st.metric("Solar gesamt (Wh, skaliert)", int(round(df["Solar (Wh, skaliert)"].sum())))
+        st.metric("Netz gesamt (Wh)", int(round(df["Netz (Wh)"].sum())))
 
     if ohne:
         st.warning("Kein Platz im Plan: " + ", ".join(f"{aid.rsplit('_', 1)[0]} ({g})" for aid, g in ohne))

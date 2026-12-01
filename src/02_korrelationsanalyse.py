@@ -9,7 +9,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 import pickle
 from solar_konfiguration import SOLAR_SKALIERUNG
 
-datei = "daten/verarbeitet/solar_und_wetter_merged_v3.csv"
+datei = "daten/verarbeitet/solar_und_wetter_merged_v4.csv"
 master_df: DataFrame = pd.read_csv(datei)
 print(f"Datei geladen: {datei} ({len(master_df):,} Zeilen), Solarwerte skaliert x{SOLAR_SKALIERUNG}\n")
 
@@ -42,7 +42,7 @@ plt.xlabel("Stunde des Tages")
 plt.ylabel("Durchschnittliche Solarleistung [W, skaliert]")
 plt.title("Tagesprofil an klaren Tagen")
 plt.grid(True)
-plt.savefig("ergebnisse/tagesprofil_verschattung_v3.png", dpi=300)
+plt.savefig("ergebnisse/tagesprofil_verschattung_v4.png", dpi=300)
 plt.show(block=False)
 
 
@@ -111,8 +111,7 @@ stufe_2 = stufe_1[stufe_1["global_tilted_irradiance"] > 20].copy()
 verschattungsgrenze = 14
 stufe_3 = stufe_2[stufe_2["Stunde"] >= verschattungsgrenze].copy()
 
-mindest_schwelle = stufe_3["leistung_median"].quantile(0.05)
-stufe_4 = stufe_3[stufe_3["leistung_median"] >= mindest_schwelle].copy()
+stufe_4 = stufe_3.copy()
 
 print(f"Stufe 1: Alle Daten: {len(stufe_1):,} Zeilen")
 print(f"Stufe 2: Global Tilting Irradiance > 20: {len(stufe_2):,} Zeilen")
@@ -147,7 +146,7 @@ res_4 = berechne_korrelation(stufe_4, "Stufe 4: final")
 vergleich = pd.DataFrame({"Stufe1_alle": res_1, "Stufe2_global_tilted_irradiance20": res_2, "Stufe3_ohne_Verschattung": res_3, "Stufe4_final": res_4})
 print("Vergleich aller Filterstufen:")
 print(vergleich)
-vergleich.to_csv("daten/verarbeitet/Korrelations_vergleich_filterstufen_v3.csv")
+vergleich.to_csv("daten/verarbeitet/Korrelations_vergleich_filterstufen_v4.csv")
 print()
 
 stufe_4["performance_ratio"] = stufe_4["leistung_median"] / stufe_4["global_tilted_irradiance"]

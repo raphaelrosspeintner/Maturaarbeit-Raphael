@@ -1,6 +1,6 @@
 import openmeteo_requests
 import pandas as pd
-import requests_cache
+import requests
 from retry_requests import retry
 
 
@@ -9,8 +9,7 @@ URL = "https://api.open-meteo.com/v1/forecast"
 
 
 def hole_wetterdaten(tage=3):
-    cache_session = requests_cache.CachedSession('.cache', expire_after = 3600)
-    retry_session = retry(cache_session, retries = 5, backoff_factor = 0.2)
+    retry_session = retry(requests.Session(), retries=5, backoff_factor=0.2)
     client= openmeteo_requests.Client(session = retry_session)
 
 # Reihenfolge entspricht den Trainingsskripten:

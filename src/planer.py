@@ -96,7 +96,7 @@ def konflikte(a, start, plan):
         return False
 
     a_ende = start + a["dauer_h"]
-    gleichzeitig_gleich = 0
+    gleiche_intervalle = [(start, a_ende)]
 
     for e in plan.values():
         if e["start_h"] is None:
@@ -110,7 +110,7 @@ def konflikte(a, start, plan):
 
         if e["geraet"] == a["geraet"]:
             if a["programm"] == e["programm"]:
-                gleichzeitig_gleich += 1
+                gleiche_intervalle.append((e["start_h"], e["ende_h"]))
             elif a["geraet"] not in PARALELE_PROGRAMME:
                 return True
 
@@ -118,7 +118,20 @@ def konflikte(a, start, plan):
             if a["geraet"] in gruppe and e["geraet"] in gruppe and a["geraet"] != e["geraet"]:
                 return True 
 
-    return gleichzeitig_gleich >= kapazitaet(a["geraet"], a["programm"])
+    ereignisse = []
+    for start_i, ende_i in gleiche_intervalle:
+        ereignisse.append((start_i, 1))
+        ereignisse.append((ende_i, -1))
+
+    ereignisse.sort(key=lambda x: (x[0], x[1]))
+
+    aktiv = 0
+    maximum = 0
+    for _, aenderung in ereignisse:
+        aktiv += aenderung
+        maximum = max(maximum, aktiv)
+
+    return maximum > kapazitaet(a["geraet"], a["programm"])
                 
 
 
@@ -164,8 +177,11 @@ def finde_besten_start(a, verfuegbar_w, fruehste, modus, plan, modus_netz):
     bewertet = [(t, solar_energie(t, leistung, dauer, verfuegbar_w)) for t in cands]
 
     if modus_netz == "wenig_netz":
-        bewertet = [(t, s) for t, s in bewertet if gesamt_wh <= 0 or s / gesamt_wh >= MIN_SOLARANTEIL]
-        if not bewertet:
+        gefiltert = [(t, s) for t, s in bewertet if gesamt_wh <= 0 or s / gesamt_wh >= MIN_SOLARANTEIL]
+
+        if gefiltert:
+            bewertet = gefiltert
+        elif a.get("prioritaet") != "hoch":
             return None, 0.0
 
     if modus == "frueh":
@@ -319,18 +335,26 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
 
 
 def finde_fenster(leistung_w, prognose_wh, ab_stunde=0, min_solaranteil=0.8):
-
     fenster = []
     start = None
-    for h_ in range(int(ab_stunde), len(prognose_wh)):
+    ab_stunde = max(float(ab_stunde), 0.0)
+
+    erste_stunde = int(ab_stunde)
+
+    for h_ in range(erste_stunde, len(prognose_wh)):
         ok = prognose_wh[h_] >= leistung_w * min_solaranteil
+
         if ok and start is None:
-            start = h_
+            start = max(float(h_), ab_stunde)
+
         elif not ok and start is not None:
-            fenster.append((start, h_, h_ - start))
+            if h_ > start:
+                fenster.append((start, float(h_), h_ - start))
             start = None
-    if start is not None:
-        fenster.append((start, len(prognose_wh), len(prognose_wh) - start))
+
+    if start is not None and len(prognose_wh) > start:
+        ende = float(len(prognose_wh))
+        fenster.append((start, ende, ende - start))
 
     fenster.sort(key=lambda f: f[2], reverse=True)
     return fenster
