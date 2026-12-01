@@ -4,8 +4,9 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from solar_konfiguration import SOLAR_SKALIERUNG
 from geraete import GERAETE, KONFLIKT_GRUPPEN
-from planer import (erstelle_auftrag, plane, finde_fenster, zeit_text, MIN_SOLARANTEIL)
+from planer import (erstelle_auftrag, plane, finde_fenster, zeit_text, MIN_SOLARANTEIL, abziehen, verbrauch_pro_stunde)
 from prognose import hole_live_prognose
+import math
 
 def dauer_text(dauer_h):
     gesamt_min = int(round(dauer_h * 60))
@@ -23,16 +24,6 @@ def leistung_von(geraet, programm):
         return p["kwh"] * 1000 / p["dauer_h"]
     return p["leistung_w"]
 
-def ziehe_ab(rest, start_h, dauer_h, leistung_w):
-    neu = list(rest)
-    h = start_h
-    while h < start_h + dauer_h - 1e-6:
-        idx = int(h)
-        if idx < len(neu):
-            anteil = min(1.0, start_h + dauer_h - h, idx + 1 - h)
-            neu[idx] = max(0.0, neu[idx] - leistung_w * anteil)
-        h = int(h) + 1
-    return neu
 
 def konflikt_partner(geraet):
     partner = {geraet}
@@ -75,7 +66,10 @@ def lade_prognose():
 
 try:
     with st.spinner("Live-Solarprognose wird geladen …"):
-        prognose = lade_prognose()
+        prognose, fehlende_stunden = lade_prognose()
+    if fehlende_stunden:
+        st.warning(f"{fehlende_stunden} Prognosestunden fehlen und wurden mit 0 W ersetzt.")
+
 except Exception as fehler:
     st.error(
         "Die Live-Prognose konnte nicht geladen werden. Prüfe die Internetverbindung - Details: " + str(fehler)
@@ -87,7 +81,9 @@ except Exception as fehler:
 st.sidebar.header("Einstellungen")
 modus = st.sidebar.selectbox("Planungsmodus", ["solar", "frueh"])
 modus_netz = st.sidebar.selectbox("Netz-Modus", ["wenig_netz", "alle_platz"])
-start_h = st.sidebar.slider("Aktuelle Stunde", 0, 23, datetime.now(ZoneInfo("Europe/Zurich")).hour)
+aktuelle_stunde = datetime.now(ZoneInfo("Europe/Zurich")).hour
+start_h = st.sidebar.slider("Aktuelle Stunde", 0, 23, aktuelle_stunde)
+st.sidebar.caption(f"Plan gilt ab Stunde {start_h:02d}:00.")
 
 # ---------- Auftragsliste im Session-State ----------
 if "auftraege" not in st.session_state:
@@ -156,8 +152,10 @@ else:
 
 #-------Gerät Hinzufügen-------
 if st.button("Hinzufügen"):
-    if dauer is not None and dauer <= 0:
-        st.error("Bitte eine Dauer grösser als 0 eingeben.")
+    if dauer is not None and dauer > 48:
+        st.error("Bitte eine Dauer kleiner als 48 Stunden eingeben.")
+    elif dauer is not None and dauer <= 0:
+        st.error("Bitte eine Dauer grösser als 0 Stunden eingeben.")
     elif fenster_suchen:
         st.session_state.zaehler += 1
         st.session_state.fenster_geraete.append({"id": f"{geraet}_{st.session_state.zaehler}", "geraet": geraet, "programm": programm})
@@ -196,10 +194,25 @@ for i, a in enumerate(st.session_state.auftraege):
                                     key=f"wsl_{a['id']}")
         neue_dauer = a["dauer_h"]
         if GERAETE[a["geraet"]]["typ"] not in ("fix", "kurz"):
-            gesamt_min = int(round(a["dauer_h"] * 60))
+            gesamt_min = min(max(int(round(a["dauer_h"] * 60)), 0), 48 * 60)
             std_alt, min_alt = divmod(gesamt_min, 60)
-            d1 = e3.number_input("Std", 0, 23, std_alt, key=f"dh_{a['id']}")
-            d2 = e3.number_input("Min", 0, 59, min_alt, key=f"dm_{a['id']}")
+            std_alt = min(max(int(std_alt), 0), 48)
+            min_alt = min(max(int(min_alt), 0), 59)
+            if std_alt == 48:
+                min_alt = 0
+
+            std_key = f"dh_{a['id']}"
+            min_key = f"dm_{a['id']}"
+            if std_key in st.session_state:
+                st.session_state[std_key] = min(max(int(st.session_state[std_key]), 0), 48)
+            d1 = e3.number_input("Std", min_value=0, max_value=48, value=std_alt, key=std_key)
+
+            min_max = 0 if d1 == 48 else 59
+            if min_key in st.session_state:
+                st.session_state[min_key] = min(max(int(st.session_state[min_key]), 0), min_max)
+            min_value = 0 if d1 == 48 else min_alt
+            d2 = e3.number_input("Min", min_value=0, max_value=min_max,
+                         value=min_value, key=min_key)
             neue_dauer = (d1 * 60 + d2) / 60
 
         if (neue_prio != a["prioritaet"] or neue_wunsch != a["wunschzeit_h"]
@@ -215,7 +228,13 @@ for i, a in enumerate(st.session_state.auftraege):
             zu_loeschen = i
 
 if zu_loeschen is not None:
+    id_zu_loeschen = st.session_state.auftraege[zu_loeschen]["id"]
     st.session_state.auftraege.pop(zu_loeschen)
+
+    for auftrag in st.session_state.auftraege:
+        bez = auftrag.get("beziehung")
+        if bez and bez[1] == id_zu_loeschen:
+            auftrag["beziehung"] = None
     plan_verwerfen()
     st.rerun()
 
@@ -286,12 +305,18 @@ if st.session_state.plan_fertig:
             s, e, d = fenster[optionen.index(wahl)]
 
             c_a, c_b = st.columns(2)
-            von_optionen = [x * 0.5 for x in range(int(s * 2), int(e * 2))]
+            von_start = math.ceil(s * 2 - 1e-9)
+            bis_ende = math.floor(e * 2 + 1e-9)
+            von_optionen = [x / 2 for x in range(von_start, bis_ende)]
+            if not von_optionen:
+                st.write("Kein auswählbarer halbstündiger Start innerhalb dieses Fensters.")
+                continue
+
             von = c_a.select_slider("Von", options=von_optionen,
                                     value=von_optionen[0],
                                     format_func=zeit_text,
                                     key=f"von_{f['id']}_{s}")
-            bis_optionen = [x * 0.5 for x in range(int(von * 2) + 1, int(e * 2) + 1)]
+            bis_optionen = [x / 2 for x in range(int(von * 2) + 1, bis_ende + 1)]
             bis = c_b.select_slider("Bis", options=bis_optionen,
                                     value=bis_optionen[min(1, len(bis_optionen) - 1)],
                                     format_func=zeit_text,
@@ -305,7 +330,7 @@ if st.session_state.plan_fertig:
                 st.warning("Komplikation: Überschneidung mit " + ", ".join(zeilen_k)
                            + ". Bitte wähle einen anderen Zeitraum.")
 
-            rest = ziehe_ab(rest, von, bis - von, leistung)
+            abziehen(rest, von, leistung, bis - von)
             gewaehlt.append((f["geraet"], f["programm"], von, bis, leistung))
             belegt_alle.append((f["geraet"], von, bis))
 
@@ -320,18 +345,21 @@ if st.session_state.plan_fertig:
                        "Dauer": dauer_text(e["ende_h"] - e["start_h"]),
                        "Solar (Wh, skaliert)": round(e["solar_wh"]),
                        "Netz (Wh)": round(e["netz_wh"]),
-                       "Solar %": round(e["solaranteil"] * 100)})
+                       "Solar %": round(e["solaranteil"] * 100),
+                       "_start": e["start_h"]})
     for g, p, von, bis, leistung in gewaehlt:
         zeilen.append({"Gerät": g, "Programm": p,
                        "Start": zeit_text(von), "Ende": zeit_text(bis),
                        "Dauer": dauer_text(bis - von),
                        "Solar (Wh, skaliert)": round(leistung * (bis - von)),
-                       "Netz (Wh)": 0, "Solar %": 100})
+                       "Netz (Wh)": 0, "Solar %": 100,
+                       "_start": von})
     zeilen.sort(key=lambda z: z["Start"])
+    df = pd.DataFrame(zeilen).drop(columns=["_start"])
 
     st.subheader("Ergebnis")
     if zeilen:
-        df = pd.DataFrame(zeilen)
+        df = pd.DataFrame(zeilen).drop(columns=["_start"])
         st.dataframe(df, use_container_width=True)
         st.metric("Solar gesamt (Wh, skaliert)", int(df["Solar (Wh, skaliert)"].sum()))
         st.metric("Netz gesamt (Wh)", int(df["Netz (Wh)"].sum()))
@@ -345,4 +373,5 @@ if st.session_state.plan_fertig:
     tabelle = pd.DataFrame({"Prognose (W, skaliert)": list(prognose), "Rest (W, skaliert)": list(rest)}, index=zeiten)
     st.line_chart(tabelle)
 
-    #python -m streamlit run src/app.py
+    #    python -m streamlit run src/app.py
+    #    taskkill /F /IM python.exe

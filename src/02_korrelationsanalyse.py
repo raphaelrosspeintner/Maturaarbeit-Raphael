@@ -1,9 +1,7 @@
 import pandas as pd
 import numpy as np
 from pandas import DataFrame
-import seaborn as sns
 import matplotlib.pyplot as plt
-import scipy.stats as stats
 from scipy.stats import spearmanr
 import statsmodels.api as sm
 from statsmodels.formula.api import ols
@@ -11,7 +9,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 import pickle
 from solar_konfiguration import SOLAR_SKALIERUNG
 
-datei = "daten/verarbeitet/solar_und_wetter_merged_v2.csv"
+datei = "daten/verarbeitet/solar_und_wetter_merged_v3.csv"
 master_df: DataFrame = pd.read_csv(datei)
 print(f"Datei geladen: {datei} ({len(master_df):,} Zeilen), Solarwerte skaliert x{SOLAR_SKALIERUNG}\n")
 
@@ -44,13 +42,13 @@ plt.xlabel("Stunde des Tages")
 plt.ylabel("Durchschnittliche Solarleistung [W, skaliert]")
 plt.title("Tagesprofil an klaren Tagen")
 plt.grid(True)
-plt.savefig("ergebnisse/tagesprofil_verschattung_v2.png", dpi=300)
+plt.savefig("ergebnisse/tagesprofil_verschattung_v3.png", dpi=300)
 plt.show(block=False)
 
 
 
 df_numerisch: DataFrame = master_df.select_dtypes(include=[np.number])
-df_numerisch = df_numerisch.drop(columns=["solar_skaliierung"], errors="ignore")
+df_numerisch = df_numerisch.drop(columns=["solar_skalierung"], errors="ignore")
 
 
 print(f"Numerische Spalten gefunden: {df_numerisch.shape[1]}\n")
@@ -72,7 +70,7 @@ for faktor, wert in leistung_korr.items():
 
 
     if wert > 0.8:
-        interpretation = "sehr starke positiv"
+        interpretation = "sehr stark positiv"
     elif wert > 0.5:
         interpretation = "stark positiv"
     elif wert > 0.2:
@@ -92,25 +90,6 @@ for faktor, wert in leistung_korr.items():
 
 print()
 
-#fig, achsen = plt.subplots(1, 2, figsize=(12, 5))
-
-#sns.scatterplot(data=df_numerisch,x="cloud_cover_low", y="leistung_median", alpha=0.15, s=8, ax=achsen[0])
-
-#achsen[0].set_title("Alle Daten (inkl. Nacht)")
-#achsen[0].set_xlabel("Wolkenbedeckung (low) [%]")
-#achsen[0].set_ylabel("Leistung [W]")
-
-#df_tag_check = df_numerisch[df_numerisch["leistung_median"] > 0]
-#sns.scatterplot(data=df_tag_check,x="cloud_cover_low", y="leistung_median", alpha=0.15, s=8, ax=achsen[1])
-#achsen[1].set_title("Nur Tagesdaten")
-##achsen[1].set_xlabel("Wolkenbedeckung (low) [%]")
-#achsen[1].set_ylabel("Leistung [W]")
-
-#plt.tight_layout()
-#plt.savefig("Scatter_wolken_vergleich.png", dpi=300)
-#plt.show(block=False)
-
-
 print("Spearman Korrelation:")
 print(f"{'Faktor':<30} {'Spearmanr':<15} {'P-Wert':<15}\n")
 
@@ -126,8 +105,8 @@ for spalte in df_numerisch.columns:
 print()
 
 
-stufe_1 = df_numerisch.copy()
-stufe_2 = master_df[master_df["global_tilted_irradiance"] > 20].copy()
+stufe_1 = master_df.copy()
+stufe_2 = stufe_1[stufe_1["global_tilted_irradiance"] > 20].copy()
 
 verschattungsgrenze = 14
 stufe_3 = stufe_2[stufe_2["Stunde"] >= verschattungsgrenze].copy()
@@ -168,7 +147,7 @@ res_4 = berechne_korrelation(stufe_4, "Stufe 4: final")
 vergleich = pd.DataFrame({"Stufe1_alle": res_1, "Stufe2_global_tilted_irradiance20": res_2, "Stufe3_ohne_Verschattung": res_3, "Stufe4_final": res_4})
 print("Vergleich aller Filterstufen:")
 print(vergleich)
-vergleich.to_csv("daten/verarbeitet/Korrelations_vergleich_filterstufen_v2.csv")
+vergleich.to_csv("daten/verarbeitet/Korrelations_vergleich_filterstufen_v3.csv")
 print()
 
 stufe_4["performance_ratio"] = stufe_4["leistung_median"] / stufe_4["global_tilted_irradiance"]

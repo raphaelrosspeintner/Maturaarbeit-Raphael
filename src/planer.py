@@ -1,21 +1,16 @@
 from geraete import (GERAETE, STANDARD_KAPAZITAET, KONFLIKT_GRUPPEN, IGNORIERE_UEBERLAPPUNG, PARALELE_PROGRAMME)
 
 PROZENTANTEIL_BESSER = 0.20
-SCHRITTWEITE_H = 0.16666666
+SCHRITTWEITE_H = 1/6
 MIN_SOLARANTEIL = 0.8
 TOLERANZ_WUNSCH_H = 0.5
 
 def zeit_text(stunde_float):
-    
-    tag = "heute" if stunde_float < 24 else "morgen"
-    s = stunde_float % 24
-    hh = int(s)
-    mm = int(round((s - hh) * 60))
-    if mm == 60:
-        hh += 1
-        mm = 0
+    gesamt_min = int(round(stunde_float * 60))
+    tag = "heute" if gesamt_min < 24 * 60 else "morgen"
+    minuten_im_tag = gesamt_min % (24 * 60)
+    hh, mm = divmod(minuten_im_tag, 60)
     return f"{tag} {hh:02d}:{mm:02d}"
-
 
 
 
@@ -24,8 +19,8 @@ def verbrauch_pro_stunde(start_h, leistung_w, dauer_h):
     ergebnis = []
     t = start_h
     ende = start_h + dauer_h
-    while t < ende - 1e-6:
-        stunde = int(t)
+    while t < ende - 1e-9:
+        stunde = int(t + 1e-9)
         bis = min(stunde + 1, ende)
         anteil = bis - t
         ergebnis.append((stunde, leistung_w * anteil))
@@ -109,7 +104,7 @@ def konflikte(a, start, plan):
         if e["geraet"] in IGNORIERE_UEBERLAPPUNG:
             continue
 
-        ueberlappt = start < e["ende_h"] - 1e-6 and a_ende > e["start_h"] + 1e-6
+        ueberlappt = start < e["ende_h"] - 1e-9 and a_ende > e["start_h"] + 1e-9
         if not ueberlappt:
             continue
 
@@ -128,23 +123,21 @@ def konflikte(a, start, plan):
 
 
 
-def kandidaten(a, laenge, fruehste, spaetester):
+def kandidaten(a, laenge, fruehste):
   
     letzer = laenge - a["dauer_h"]
-    if spaetester is not None:
-        letzer = min(letzer, spaetester)
 
     liste = []
     t = fruehste
-    while t <= letzer + 1e-6:
-        liste.append(t)
+    while t <= letzer + 1e-9:
+        liste.append(round(t * 60) / 60)
         t += SCHRITTWEITE_H
     return liste
 
 
 
 
-def finde_besten_start(a, verfuegbar_w, fruehste, spaetester, modus, plan, modus_netz):
+def finde_besten_start(a, verfuegbar_w, fruehste, modus, plan, modus_netz):
     """
     modus: "frueh"(so früh wie möglich), "solar" (möglichst viel Solarenergie)
     modus_netz: "alle_platz", "wenig_netz"
@@ -153,20 +146,16 @@ def finde_besten_start(a, verfuegbar_w, fruehste, spaetester, modus, plan, modus
     leistung, dauer = a["leistung_w"], a["dauer_h"]
     gesamt_wh = leistung * dauer
 
-    if a.get("wunschzeit_h") is not None:
-        w = a["wunschzeit_h"]
+    w = a.get("wunschzeit_h")
+    if w is not None:
         t = max(fruehste, w - TOLERANZ_WUNSCH_H)
         cands = []
-        while t <= w + TOLERANZ_WUNSCH_H + 1e-6:
-            cands.append(t)
+        while t <= w + TOLERANZ_WUNSCH_H + 1e-9:
+            cands.append(round(t * 60) / 60)
             t += SCHRITTWEITE_H / 2
-        cands.sort(key=lambda t: abs(t - w))
-        cands = [t for t in cands if t + dauer <= len(verfuegbar_w) + 1e-6]
-        if spaetester is not None:
-            cands = [t for t in cands if t <= spaetester + 1e-6]
+        cands = [t for t in cands if t + dauer <= len(verfuegbar_w) + 1e-9]
     else:
-        cands = kandidaten(a, len(verfuegbar_w), fruehste, spaetester)
-
+        cands = kandidaten(a, len(verfuegbar_w), fruehste)
 
     cands = [t for t in cands if not konflikte(a, t, plan)]
     if not cands:
@@ -180,14 +169,18 @@ def finde_besten_start(a, verfuegbar_w, fruehste, spaetester, modus, plan, modus
             return None, 0.0
 
     if modus == "frueh":
-        bewertet.sort(key=lambda x: x[0])
+        w = a.get("wunschzeit_h")
+        if w is not None:
+            bewertet.sort(key=lambda x: (abs(x[0] - w), x[0]))
+        else:
+            bewertet.sort(key=lambda x: x[0])
         return bewertet[0]
 
     heute = [(t, s) for t, s in bewertet if t < 24]
     morgen = [(t, s) for t, s in bewertet if t >= 24]
 
     for t, s in heute:
-        if gesamt_wh > 0 and s >= gesamt_wh - 1e-6:
+        if gesamt_wh > 0 and s >= gesamt_wh - 1e-9:
             return t, s
 
     bester_heute = max(heute, key=lambda x: x[1]) if heute else None
@@ -202,52 +195,6 @@ def finde_besten_start(a, verfuegbar_w, fruehste, spaetester, modus, plan, modus
     return bester_heute
 
 
-
-
-def _plane_paar(erster, zweiter, verfuegbar, fruehste, modus, plan, modus_netz):
-   
-    gesamtdauer = erster["dauer_h"] + zweiter["dauer_h"]
-    gesamt_wh = (erster["leistung_w"] * erster["dauer_h"] + zweiter["leistung_w"] * zweiter["dauer_h"])
-
-    cands = []
-    t = fruehste
-    while t + gesamtdauer <= len(verfuegbar) + 1e-6:
-        cands.append(t)
-        t += SCHRITTWEITE_H
-
-    bewertet = []
-    for t in cands:
-        t2 = t + erster["dauer_h"]
-        if konflikte(erster, t, plan) or konflikte(zweiter, t2, plan):
-            continue
-        s = solar_energie(t, erster["leistung_w"], erster["dauer_h"], verfuegbar) + solar_energie(t2, zweiter["leistung_w"], zweiter["dauer_h"], verfuegbar)
-        bewertet.append((t, s))
-
-    if modus_netz == "wenig_netz":
-        bewertet = [(t, s) for t, s in bewertet if gesamt_wh <= 0 or s / gesamt_wh >= MIN_SOLARANTEIL]
-        
-    if not bewertet:
-        return None, 0.0
-
-    if modus == "frueh":
-        bewertet.sort(key=lambda x: x[0])
-        return bewertet[0]
-
-    for t, s in bewertet:
-        if t < 24 and s >= gesamt_wh - 1e-6:
-            return t, s
-
-    heute = [(t, s) for t, s in bewertet if t < 24]
-    morgen = [(t, s) for t, s in bewertet if t >= 24]
-    bh = max(heute, key=lambda x: x[1]) if heute else None
-    bm = max(morgen, key=lambda x: x[1]) if morgen else None
-    if bh is None:
-        return bm if bm else (None, 0.0)
-    if bm is None:
-        return bh
-    if bm[1] > bh[1] * (1 + PROZENTANTEIL_BESSER):
-        return bm
-    return bh
 
 
 PRIO_WERT = {"hoch": 0, "normal": 1, "niedrig": 2}
@@ -296,9 +243,7 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
     plan = {}
     ohne_platz = []
     ids = [a["id"] for a in auftraege]
-    auftrag_by_id = {a["id"]: a for a in auftraege}
     nach = {}
-    direkt_nach = {}
 
     for a in auftraege:
         b = a.get("beziehung")
@@ -307,20 +252,17 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
         art, andere = b
         if art == "nach":
             nach[a["id"]] = andere
-        elif art == "direkt_nach":
-            direkt_nach[a["id"]] = andere
         elif art == "vor":
             nach[andere] = a["id"]
 
     offen = sorted(
         auftraege, key=lambda a: (
-            0 if a.get("wunschzeit_h") is not None else 1,
             PRIO_WERT[a.get("prioritaet", "normal")],
+            a.get("wunschzeit_h") is None,
             -(a["leistung_w"] * a["dauer_h"]),
         ), 
     )
 
-    erledigt_als_paar = set()
     while offen:
         fortschritt = False
 
@@ -328,38 +270,7 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
             if a not in offen:
                 continue
             aid = a["id"]
-            if aid in erledigt_als_paar:
-                offen.remove(a)
-                fortschritt = True
-                continue
 
-            if aid in direkt_nach:
-                vorg_id = direkt_nach[aid]
-                if vorg_id in ids and vorg_id not in plan:
-                    erster = auftrag_by_id[vorg_id]
-                    start, solar = _plane_paar(erster, a, verfuegbar,
-                                               aktuelle_stunde, modus, plan, modus_netz)
-                    if start is None:
-                        grund = ("zu wenig Solar" if modus_netz == "wenig_netz"
-                                 else "kein Zeitfenster/Konflikt")
-                        plan[vorg_id] = _leer(erster, grund)
-                        plan[aid] = _leer(a, grund)
-                        ohne_platz += [(vorg_id, grund), (aid, grund)]
-                    else:
-                        t2 = start + erster["dauer_h"]
-                        s1 = solar_energie(start, erster["leistung_w"], erster["dauer_h"], verfuegbar)
-                        s2 = solar_energie(t2, a["leistung_w"], a["dauer_h"], verfuegbar)
-                        abziehen(verfuegbar, start, erster["leistung_w"], erster["dauer_h"])
-                        abziehen(verfuegbar, t2, a["leistung_w"], a["dauer_h"])
-                        plan[vorg_id] = _eintrag(erster, start, s1)
-                        plan[aid] = _eintrag(a, t2, s2)
-
-                    erledigt_als_paar.update({vorg_id, aid})
-                    for x in (erster, a):
-                        if x in offen:
-                            offen.remove(x)
-                    fortschritt = True
-                    continue
 
             vorgaenger = nach.get(aid)
             if vorgaenger and vorgaenger in ids and vorgaenger not in plan:
@@ -377,7 +288,7 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
 
             spaetester = None
             
-            start, solar = finde_besten_start(a, verfuegbar, frueheste, spaetester, modus, plan, modus_netz)
+            start, solar = finde_besten_start(a, verfuegbar, frueheste, modus, plan, modus_netz)
            
             if start is None:
                 if a.get("wunschzeit_h") is not None:
@@ -456,7 +367,6 @@ if __name__ == "__main__":
              + [0]*6 + [300, 900, 1800, 2800, 3600, 4000, 4200, 4000, 3600, 2800,
                         1800, 900, 300] + [0]*5
 
-    #prognose = [w / 4 for w in prognose]
     auftraege = [
         erstelle_auftrag("Waschmaschine", "Baumwolle Eco 60 °C (8 kg)", 1),
         erstelle_auftrag("Geschirrspüler", "Normal 50 °C", 1),

@@ -19,8 +19,8 @@ def hole_wetterdaten(tage=3):
 # diffuse_radiation, direct_radiation
 
     params = {
-        "latitude": 47.14,
-        "longitude": 8.440001,
+        "latitude": 47.14514783161517,
+        "longitude": 8.42662111072889,
         "hourly": ["temperature_2m", "is_day", "precipitation",
                 "wind_speed_10m", "cloud_cover",
                 "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high",
