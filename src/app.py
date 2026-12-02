@@ -8,6 +8,7 @@ from planer import (erstelle_auftrag, plane, finde_fenster, solar_energie, zeit_
 from prognose import hole_live_prognose
 import math
 import altair as alt
+from plan_speicher import lade_zustand, speichere_zustand
 
 def dauer_text(dauer_h):
     gesamt_min = int(round(dauer_h * 60))
@@ -30,6 +31,48 @@ st.set_page_config(page_title="SmartHome Planer", layout="wide")
 st.title("Solar-Planer für den Haushalt")
 st.caption(f"Solarwerte und Prognose sind künstlich skaliert (Faktor {SOLAR_SKALIERUNG}); Geräteverbräuche bleiben reale Vergleichswerte.")
 
+# ---------- Auftragsliste und gespeicherter Plan ----------
+if "persistenz_geladen" not in st.session_state:
+    gespeicherter_zustand = lade_zustand()
+
+    st.session_state.auftraege = gespeicherter_zustand["auftraege"]
+    st.session_state.fenster_geraete = gespeicherter_zustand["fenster_geraete"]
+    st.session_state.geplanter_plan = gespeicherter_zustand["geplanter_plan"]
+    st.session_state.modus = gespeicherter_zustand["modus"]
+    st.session_state.modus_netz = gespeicherter_zustand["modus_netz"]
+    st.session_state.persistenz_geladen = True
+    st.session_state.plan_fertig = False
+
+if "zaehler" not in st.session_state:
+    ids = [
+        a.get("id", "")
+        for a in (
+            st.session_state.auftraege
+            + st.session_state.fenster_geraete
+        )
+    ]
+
+    nummern = []
+    for aid in ids:
+        try:
+            nummern.append(int(aid.rsplit("_", 1)[1]))
+        except (IndexError, ValueError):
+            pass
+
+    st.session_state.zaehler = max(nummern, default=0)
+
+if "offener_expander_id" not in st.session_state:
+    st.session_state.offener_expander_id = None
+
+
+def speichere_app_zustand():
+    speichere_zustand({
+        "auftraege": st.session_state.get("auftraege", []),
+        "fenster_geraete": st.session_state.get("fenster_geraete", []),
+        "geplanter_plan": st.session_state.get("geplanter_plan", []),
+        "modus": st.session_state.get("modus", "solar"),
+        "modus_netz": st.session_state.get("modus_netz", "wenig_netz"),
+    })
 
 
 #----------Prognose laden------------
@@ -107,26 +150,39 @@ modus_anzeigen = {
     "solar": "Solarstrom bevorzugen",
     "frueh": "Frühstmöglicher Start",
 }
-modus = st.sidebar.selectbox("Planungsmodus", options=list(modus_anzeigen), format_func =modus_anzeigen.get)
+modus_werte = list(modus_anzeigen)
+modus_start = st.session_state.get("modus", "solar")
+if modus_start not in modus_werte:
+    modus_start = "solar"
+
+modus = st.sidebar.selectbox(
+    "Planungsmodus",
+    options=modus_werte,
+    index=modus_werte.index(modus_start),
+    format_func=modus_anzeigen.get,
+    key="modus",
+)
 
 netz_anzeigen = {
     "wenig_netz": "Netzstrom minimieren",
     "alle_platz": "Netzstrom zulassen",
 }
-modus_netz = st.sidebar.selectbox("Netz-Modus", options=list(netz_anzeigen), format_func =netz_anzeigen.get)
+netz_werte = list(netz_anzeigen)
+netz_start = st.session_state.get("modus_netz", "wenig_netz")
+if netz_start not in netz_werte:
+    netz_start = "wenig_netz"
+
+modus_netz = st.sidebar.selectbox(
+    "Netz-Modus",
+    options=netz_werte,
+    index=netz_werte.index(netz_start),
+    format_func=netz_anzeigen.get,
+    key="modus_netz",
+)
 
 st.sidebar.caption(f"Plan gilt ab {horizont_start.strftime('%d.%m.%Y %H:%M')}.")
 aktuelle_einstellungen = (modus, modus_netz, start_h)
 
-# ---------- Auftragsliste im Session-State ----------
-if "auftraege" not in st.session_state:
-    st.session_state.auftraege = []
-if "zaehler" not in st.session_state:
-    st.session_state.zaehler = 0
-if "fenster_geraete" not in st.session_state:
-    st.session_state.fenster_geraete = []
-if "offener_expander_id" not in st.session_state:
-    st.session_state.offener_expander_id = None
 
 # ---------- Formular: Gerät hinzufügen ----------
 st.subheader("Gerät hinzufügen")
@@ -227,6 +283,35 @@ if st.button("Hinzufügen"):
 
 # ---------- Aktuelle Auftragsliste ----------
 st.subheader("Geplante Geräte")
+
+gespeicherter_plan = st.session_state.get("geplanter_plan", [])
+
+if gespeicherter_plan:
+    st.subheader("Gespeicherter Zeitplan")
+
+    plan_df = pd.DataFrame(gespeicherter_plan)
+    plan_df["Start"] = (
+        pd.to_datetime(plan_df["start_at"], utc=True)
+        .dt.tz_convert("Europe/Zurich")
+        .dt.strftime("%a %d.%m. %H:%M")
+    )
+    plan_df["Ende"] = (
+        pd.to_datetime(plan_df["end_at"], utc=True)
+        .dt.tz_convert("Europe/Zurich")
+        .dt.strftime("%a %d.%m. %H:%M")
+    )
+
+    st.dataframe(
+        plan_df[["geraet", "programm", "Start", "Ende"]].rename(
+            columns={
+                "geraet": "Gerät",
+                "programm": "Programm",
+            }
+        ),
+        hide_index=True,
+        use_container_width=True,
+    )
+
 def plan_verwerfen():
     st.session_state.plan_fertig = False
 
@@ -306,6 +391,7 @@ for i, a in enumerate(st.session_state.auftraege):
                 a["wunschzeit_h"] = neue_wunsch
                 a["dauer_h"] = neue_dauer
                 plan_verwerfen()
+                speichere_app_zustand()
                 st.rerun()
 
     with x_col:
@@ -324,17 +410,24 @@ if zu_fenster is not None:
     })
     plan_verwerfen()
     st.session_state.offener_expander_id = a["id"]
+    speichere_app_zustand()
     st.rerun()
 
 if zu_loeschen is not None:
     id_zu_loeschen = st.session_state.auftraege[zu_loeschen]["id"]
     st.session_state.auftraege.pop(zu_loeschen)
+    st.session_state.geplanter_plan = [
+        eintrag
+        for eintrag in st.session_state.get("geplanter_plan", [])
+        if eintrag.get("id") != id_zu_loeschen
+    ]
 
     for auftrag in st.session_state.auftraege:
         bez = auftrag.get("beziehung")
         if bez and bez[1] == id_zu_loeschen:
             auftrag["beziehung"] = None
     plan_verwerfen()
+    speichere_app_zustand()
     st.rerun()
 
 zu_loeschen_f = None
@@ -376,11 +469,21 @@ if zu_fest is not None:
     st.session_state.auftraege.append(a)
     plan_verwerfen()
     st.session_state.offener_expander_id = f["id"]
+    speichere_app_zustand()
     st.rerun()
 
 if zu_loeschen_f is not None:
-    st.session_state.fenster_geraete.pop(zu_loeschen_f)
+    geloeschtes_fenster = st.session_state.fenster_geraete.pop(zu_loeschen_f)
+    id_zu_loeschen = geloeschtes_fenster["id"]
+
+    st.session_state.geplanter_plan = [
+        eintrag
+        for eintrag in st.session_state.get("geplanter_plan", [])
+        if eintrag.get("id") != id_zu_loeschen
+    ]
+
     plan_verwerfen()
+    speichere_app_zustand()
     st.rerun()
 
 
@@ -404,6 +507,7 @@ if st.session_state.plan_fertig:
 
     # ---------- Zeitfenster wählen ----------
     gewaehlt = []
+    gewaehlt_persistiert = []
 
     if st.session_state.fenster_geraete:
         st.subheader("Automatisch zugeteilte Zeitfenster")
@@ -563,6 +667,17 @@ if st.session_state.plan_fertig:
                 )
             )
 
+            start_at = prognose_start + timedelta(hours=float(von))
+            end_at = prognose_start + timedelta(hours=float(bis))
+
+            gewaehlt_persistiert.append({
+                "id": f["id"],
+                "geraet": f["geraet"],
+                "programm": f["programm"],
+                "start_at": start_at.isoformat(),
+                "end_at": end_at.isoformat(),
+            })
+
             belegt_plan[f["id"]] = {
                 "geraet": f["geraet"],
                 "programm": f["programm"],
@@ -593,6 +708,31 @@ if st.session_state.plan_fertig:
                        "Netz (Wh)": netz_wh, 
                        "Solar %": solar_wh / gesamt * 100 if gesamt > 0 else 0,
                        "_start": von})
+
+    # Fix geplante Geräte mit absoluten Zeitpunkten speichern.
+    neuer_gespeicherter_plan = []
+
+    for aid, eintrag in planer.items():
+        if eintrag["start_h"] is None:
+            continue
+
+        start_at = prognose_start + timedelta(hours=float(eintrag["start_h"]))
+        end_at = prognose_start + timedelta(hours=float(eintrag["ende_h"]))
+
+        neuer_gespeicherter_plan.append({
+            "id": aid,
+            "geraet": eintrag["geraet"],
+            "programm": eintrag["programm"],
+            "start_at": start_at.isoformat(),
+            "end_at": end_at.isoformat(),
+        })
+
+    # Auch automatisch gewählte Fenster übernehmen.
+    neuer_gespeicherter_plan.extend(gewaehlt_persistiert)
+
+    st.session_state.geplanter_plan = neuer_gespeicherter_plan
+    speichere_app_zustand()
+        
     zeilen.sort(key=lambda z: z["_start"])
 
     st.subheader("Ergebnis")
@@ -773,6 +913,8 @@ if st.session_state.plan_fertig:
     ).properties(height=300)
 
     st.altair_chart(chart, width="stretch")
+
+speichere_app_zustand()
 
     #    python -m streamlit run src/app.py
     #    taskkill /F /IM python.exe
