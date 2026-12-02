@@ -1,9 +1,41 @@
 from geraete import (GERAETE, STANDARD_KAPAZITAET, KONFLIKT_GRUPPEN, IGNORIERE_UEBERLAPPUNG, PARALELE_PROGRAMME)
+from math import ceil, isfinite, ceil
 
 PROZENTANTEIL_BESSER = 0.20
 SCHRITTWEITE_H = 1/6
 MIN_SOLARANTEIL = 0.8
 TOLERANZ_WUNSCH_H = 0.5
+SEKUNDEN_PRO_STUNDE = 3600
+
+class SolarRest(list):
+    """Verbleibende Solarenergie pro Sekunde, in Wh je Sekundenschritt."""
+
+    @classmethod
+    def aus_stunden(cls, prognose_w):
+        rest = cls()
+
+        for wert in prognose_w:
+            watt = float(wert)
+            if not isfinite(watt) or watt < 0:
+                watt = 0.0
+
+            # Eine Stundenleistung von z. B. 3600 W entspricht
+            # 1 Wh je Sekunde über diese Stunde.
+            rest.extend([watt / SEKUNDEN_PRO_STUNDE] * SEKUNDEN_PRO_STUNDE)
+
+        return rest
+
+    def copy(self):
+        return SolarRest(self)
+
+    def stundenwerte(self):
+        """Solar-Rest je Stunde; für Anzeige und Fenstersuche."""
+        return [
+            sum(self[i:i + SEKUNDEN_PRO_STUNDE])
+            for i in range(0, len(self), SEKUNDEN_PRO_STUNDE)
+        ]
+
+
 
 def zeit_text(stunde_float):
     gesamt_min = int(round(stunde_float * 60))
@@ -30,25 +62,49 @@ def verbrauch_pro_stunde(start_h, leistung_w, dauer_h):
 
 
 
-def solar_energie(start_h, leistung_w, dauer_h, verfuegbar_w):
-   
-    gedeckt = 0.0
-    for stunde, wh in verbrauch_pro_stunde(start_h, leistung_w, dauer_h):
-        if stunde >= len(verfuegbar_w):
-            break
-        gedeckt += min(wh, verfuegbar_w[stunde])
-    return gedeckt
+def _sekunden_bereich(start_h, dauer_h, anzahl_sekunden):
+    start_s = max(0, int(round(start_h * SEKUNDEN_PRO_STUNDE)))
+    ende_s = int(round((start_h + dauer_h) * SEKUNDEN_PRO_STUNDE))
+    return range(start_s, min(ende_s, anzahl_sekunden))
 
 
+def solar_energie(start_h, leistung_w, dauer_h, verfuegbar):
+    if not isinstance(verfuegbar, SolarRest):
+        raise TypeError(
+            "verfuegbar muss ein SolarRest sein. "
+            "In plane() wird er automatisch erstellt."
+        )
 
+    if leistung_w <= 0 or dauer_h <= 0:
+        return 0.0
 
-def abziehen(verfuegbar_w, start_h, leistung_w, dauer_h):
-   
-    for stunde, wh in verbrauch_pro_stunde(start_h, leistung_w, dauer_h):
-        if stunde < len(verfuegbar_w):
-            verfuegbar_w[stunde] = max(0.0, verfuegbar_w[stunde] - wh)
+    verbrauch_wh_pro_sekunde = leistung_w / SEKUNDEN_PRO_STUNDE
 
+    return sum(
+        min(verbrauch_wh_pro_sekunde, max(0.0, verfuegbar[s]))
+        for s in _sekunden_bereich(
+            start_h, dauer_h, len(verfuegbar)
+        )
+    )
 
+def abziehen(verfuegbar, start_h, leistung_w, dauer_h):
+    if not isinstance(verfuegbar, SolarRest):
+        raise TypeError(
+            "verfuegbar muss ein SolarRest sein. "
+            "In plane() wird er automatisch erstellt."
+        )
+
+    if leistung_w <= 0 or dauer_h <= 0:
+        return
+
+    verbrauch_wh_pro_sekunde = leistung_w / SEKUNDEN_PRO_STUNDE
+
+    for s in _sekunden_bereich(start_h, dauer_h, len(verfuegbar)):
+        solar_verbraucht = min(
+            verbrauch_wh_pro_sekunde,
+            max(0.0, verfuegbar[s]),
+        )
+        verfuegbar[s] -= solar_verbraucht
 
 
 def erstelle_auftrag(geraet, programm, nummer, dauer_h=None, beziehung=None, prioritaet="normal", wunschzeit_h=None):
@@ -143,20 +199,23 @@ def kandidaten(a, laenge, fruehste):
     liste = []
     t = fruehste
     while t <= letzer + 1e-9:
-        liste.append(round(t * 60) / 60)
+        liste.append(ceil(t * 60 - 1e-9) / 60)
         t += SCHRITTWEITE_H
     return liste
 
 
 
 
-def finde_besten_start(a, verfuegbar_w, fruehste, modus, plan, modus_netz):
+def finde_besten_start(a, verfuegbar_w, fruehste, modus, plan, modus_netz, horizont_ende=None):
     """
     modus: "frueh"(so früh wie möglich), "solar" (möglichst viel Solarenergie)
     modus_netz: "alle_platz", "wenig_netz"
     Rückgabe: (start_h, solar_wh) oder (None, 0.0) wenn kein Start möglich
     """
     leistung, dauer = a["leistung_w"], a["dauer_h"]
+    horizont_h = len(verfuegbar_w) / SEKUNDEN_PRO_STUNDE
+    if horizont_ende is not None:
+        horizont_h = min(horizont_h, float(horizont_ende))
     gesamt_wh = leistung * dauer
 
     w = a.get("wunschzeit_h")
@@ -166,9 +225,9 @@ def finde_besten_start(a, verfuegbar_w, fruehste, modus, plan, modus_netz):
         while t <= w + TOLERANZ_WUNSCH_H + 1e-9:
             cands.append(round(t * 60) / 60)
             t += SCHRITTWEITE_H / 2
-        cands = [t for t in cands if t + dauer <= len(verfuegbar_w) + 1e-9]
+        cands = [t for t in cands if t + dauer <= horizont_h + 1e-9]
     else:
-        cands = kandidaten(a, len(verfuegbar_w), fruehste)
+        cands = kandidaten(a, horizont_h, fruehste)
 
     cands = [t for t in cands if not konflikte(a, t, plan)]
     if not cands:
@@ -250,12 +309,60 @@ def _leer(a, grund):
         "grund": grund,
     }
 
+def validiere_eingaben(auftraege, modus, modus_netz):
+    if modus not in {"frueh", "solar"}:
+        raise ValueError(f"Ungültiger Planungsmodus: {modus!r}")
+
+    if modus_netz not in {"alle_platz", "wenig_netz"}:
+        raise ValueError(f"Ungültiger Netz-Modus: {modus_netz!r}")
+
+    ids = [a["id"] for a in auftraege]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Auftrags-IDs müssen eindeutig sein.")
+
+    bekannte_ids = set(ids)
+
+    for a in auftraege:
+        try:
+            dauer = float(a["dauer_h"])
+            leistung = float(a["leistung_w"])
+        except (KeyError, TypeError, ValueError) as fehler:
+            raise ValueError(
+                f"Ungültige Dauer oder Leistung für Auftrag {a.get('id')!r}."
+            ) from fehler
+
+        if not isfinite(dauer) or dauer <= 0:
+            raise ValueError(f"Ungültige Dauer für {a['id']}: {dauer!r}")
+
+        if not isfinite(leistung) or leistung <= 0:
+            raise ValueError(f"Ungültige Leistung für {a['id']}: {leistung!r}")
+
+        if a.get("prioritaet", "normal") not in PRIO_WERT:
+            raise ValueError(
+                f"Ungültige Priorität für {a['id']}: "
+                f"{a.get('prioritaet')!r}"
+            )
+
+        beziehung = a.get("beziehung")
+        if beziehung:
+            if not isinstance(beziehung, (tuple, list)) or len(beziehung) != 2:
+                raise ValueError(f"Ungültige Abhängigkeit für {a['id']}.")
+
+            art, andere_id = beziehung
+            if art not in {"nach", "vor"}:
+                raise ValueError(f"Unbekannte Abhängigkeitsart: {art!r}")
+
+            if andere_id not in bekannte_ids:
+                raise ValueError(
+                    f"Abhängigkeit verweist auf unbekannten Auftrag: "
+                    f"{andere_id!r}"
+                )
 
 
+def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="alle_platz", horizont_ende=None):
 
-def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="alle_platz"):
-
-    verfuegbar = list(prognose_wh)
+    validiere_eingaben(auftraege, modus, modus_netz)
+    verfuegbar = SolarRest.aus_stunden(prognose_wh)
     plan = {}
     ohne_platz = []
     ids = [a["id"] for a in auftraege]
@@ -274,10 +381,11 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
     offen = sorted(
         auftraege, key=lambda a: (
             PRIO_WERT[a.get("prioritaet", "normal")],
+            a["dauer_h"],
+            a["leistung_w"] * a["dauer_h"],
             a.get("wunschzeit_h") is None,
-            -(a["leistung_w"] * a["dauer_h"]),
-        ), 
-    )
+            a.get("wunschzeit_h") if a.get("wunschzeit_h") is not None else 0),
+        )
 
     while offen:
         fortschritt = False
@@ -302,9 +410,8 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
                     continue
                 frueheste = plan[vorgaenger]["ende_h"]
 
-            spaetester = None
             
-            start, solar = finde_besten_start(a, verfuegbar, frueheste, modus, plan, modus_netz)
+            start, solar = finde_besten_start(a, verfuegbar, frueheste, modus, plan, modus_netz, horizont_ende=horizont_ende)
            
             if start is None:
                 if a.get("wunschzeit_h") is not None:
@@ -339,10 +446,15 @@ def finde_fenster(leistung_w, prognose_wh, ab_stunde=0, min_solaranteil=0.8):
     start = None
     ab_stunde = max(float(ab_stunde), 0.0)
 
+    if isinstance(prognose_wh, SolarRest):
+        prognose_stunden = prognose_wh.stundenwerte()
+    else:
+        prognose_stunden = prognose_wh
+
     erste_stunde = int(ab_stunde)
 
-    for h_ in range(erste_stunde, len(prognose_wh)):
-        ok = prognose_wh[h_] >= leistung_w * min_solaranteil
+    for h_ in range(erste_stunde, len(prognose_stunden)):
+        ok = prognose_stunden[h_] >= leistung_w * min_solaranteil
 
         if ok and start is None:
             start = max(float(h_), ab_stunde)
@@ -352,8 +464,8 @@ def finde_fenster(leistung_w, prognose_wh, ab_stunde=0, min_solaranteil=0.8):
                 fenster.append((start, float(h_), h_ - start))
             start = None
 
-    if start is not None and len(prognose_wh) > start:
-        ende = float(len(prognose_wh))
+    if start is not None and len(prognose_stunden) > start:
+        ende = float(len(prognose_stunden))
         fenster.append((start, ende, ende - start))
 
     fenster.sort(key=lambda f: f[2], reverse=True)

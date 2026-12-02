@@ -1,12 +1,13 @@
 import streamlit as st
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from solar_konfiguration import SOLAR_SKALIERUNG
 from geraete import GERAETE, KONFLIKT_GRUPPEN
 from planer import (erstelle_auftrag, plane, finde_fenster, solar_energie, zeit_text, MIN_SOLARANTEIL, abziehen, konflikte)
 from prognose import hole_live_prognose
 import math
+import altair as alt
 
 def dauer_text(dauer_h):
     gesamt_min = int(round(dauer_h * 60))
@@ -25,51 +26,73 @@ def leistung_von(geraet, programm):
     return p["leistung_w"]
 
 
-def konflikt_partner(geraet):
-    partner = {geraet}
-    for gruppe in KONFLIKT_GRUPPEN:
-        if geraet in gruppe:
-            partner |= set(gruppe)
-    return partner
-
-def schneide_fenster(fenster, belegt):
-    ergebnis = []
-    kollisionen = set()
-    for s, e, _ in fenster:
-        teile = [(s, e)]
-        for b_g, b_s, b_e in belegt:
-            neu = []
-            for t_s, t_e in teile:
-                if b_e <= t_s or b_s >= t_e:
-                    neu.append((t_s, t_e))
-                else:
-                    kollisionen.add((b_g, b_s, b_e))
-                    if t_s < b_s:
-                        neu.append((t_s, b_s))
-                    if b_e < t_e:
-                        neu.append((b_e, t_e))
-            teile = neu
-        for t_s, t_e in teile:
-            if t_e - t_s >= 0.5:
-                ergebnis.append((t_s, t_e, t_e - t_s))
-    ergebnis.sort(key=lambda w: w[0])
-    return ergebnis, kollisionen
-
 st.set_page_config(page_title="SmartHome Planer", layout="wide")
 st.title("Solar-Planer für den Haushalt")
 st.caption(f"Solarwerte und Prognose sind künstlich skaliert (Faktor {SOLAR_SKALIERUNG}); Geräteverbräuche bleiben reale Vergleichswerte.")
 
+
+
 #----------Prognose laden------------
+zone = ZoneInfo("Europe/Zurich")
+jetzt = datetime.now(zone)
+
+# Nächster 10-Minuten-Zeitpunkt
+tag_start = jetzt.replace(hour=0, minute=0, second=0, microsecond=0)
+schritt = math.ceil((jetzt - tag_start).total_seconds() / 600 - 1e-12)
+horizont_start = tag_start + timedelta(minutes=schritt * 10)
+
+# Die Prognosedaten bleiben am vollen Stundenraster ausgerichtet.
+prognose_start = horizont_start.replace(minute=0, second=0, microsecond=0)
+
+# Stundenposition des Planstarts innerhalb des Prognoserasters, z. B. 0.333 für :20.
+start_h = (horizont_start - prognose_start).total_seconds() / 3600
+
+def zeit_im_horizont(stunde):
+    zeitpunkt = prognose_start + timedelta(hours=float(stunde))
+    return zeitpunkt.strftime("%a %d.%m. %H:%M")
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def lade_prognose(datum_schluessel):
-    return hole_live_prognose(tage=2)
+    return hole_live_prognose(tage=3)
 
 try:
     with st.spinner("Live-Solarprognose wird geladen …"):
-        datum_schluessel = datetime.now(ZoneInfo("Europe/Zurich")).date().isoformat()
-        prognose, fehlende_stunden = lade_prognose(datum_schluessel)
+        datum_schluessel = jetzt.date().isoformat()
+        prognose_roh, fehlende_stunden = lade_prognose(datum_schluessel)
+
+    # Quelldaten beginnen heute um 00:00 und sind auf volle Stunden ausgerichtet.
+    prognose_start = horizont_start.replace(minute=0, second=0, microsecond=0)
+
+    mitternacht = jetzt.replace(hour=0, minute=0, second=0, microsecond=0)
+    offset = int((prognose_start - mitternacht).total_seconds() // 3600)
+
+    # Bei einem Start innerhalb einer Stunde brauchen wir 49 Werte,
+    # sonst genügen 48.
+    anzahl_werte = 48 + (1 if start_h > 1e-9 else 0)
+    rohwerte = list(prognose_roh[offset:offset + anzahl_werte])
+
+    rohwerte = (
+        pd.to_numeric(pd.Series(rohwerte), errors="coerce")
+        .replace([float("inf"), float("-inf")], 0)
+        .fillna(0)
+        .clip(lower=0)
+        .tolist()
+    )
+
+    if len(rohwerte) < anzahl_werte:
+        fehlend = anzahl_werte - len(rohwerte)
+        rohwerte.extend([0.0] * fehlend)
+        st.warning(
+            f"Die Prognose enthält nicht genug Stunden. "
+            f"{fehlend} fehlende Werte wurden mit 0 W ergänzt."
+        )
+
+    prognose = rohwerte
+
     if fehlende_stunden:
-        st.warning(f"{fehlende_stunden} Prognosestunden fehlen und wurden mit 0 W ersetzt.")
+        st.warning(
+            f"{fehlende_stunden} Prognosestunden fehlen und wurden mit 0 W ersetzt."
+        )
 
 except Exception as fehler:
     st.error(
@@ -80,13 +103,19 @@ except Exception as fehler:
 
 # ---------- Seitenleiste: Einstellungen ----------
 st.sidebar.header("Einstellungen")
-modus = st.sidebar.selectbox("Planungsmodus", ["solar", "frueh"])
-modus_netz = st.sidebar.selectbox("Netz-Modus", ["wenig_netz", "alle_platz"])
-jetzt = datetime.now(ZoneInfo("Europe/Zurich"))
-aktuelle_stunde = jetzt.hour + jetzt.minute / 60
-start_h = math.ceil(aktuelle_stunde * 6) / 6
+modus_anzeigen = {
+    "solar": "Solarstrom bevorzugen",
+    "frueh": "Frühstmöglicher Start",
+}
+modus = st.sidebar.selectbox("Planungsmodus", options=list(modus_anzeigen), format_func =modus_anzeigen.get)
 
-st.sidebar.caption(f"Plan gilt ab {zeit_text(start_h)}.")
+netz_anzeigen = {
+    "wenig_netz": "Netzstrom minimieren",
+    "alle_platz": "Netzstrom zulassen",
+}
+modus_netz = st.sidebar.selectbox("Netz-Modus", options=list(netz_anzeigen), format_func =netz_anzeigen.get)
+
+st.sidebar.caption(f"Plan gilt ab {horizont_start.strftime('%d.%m.%Y %H:%M')}.")
 aktuelle_einstellungen = (modus, modus_netz, start_h)
 
 # ---------- Auftragsliste im Session-State ----------
@@ -96,6 +125,8 @@ if "zaehler" not in st.session_state:
     st.session_state.zaehler = 0
 if "fenster_geraete" not in st.session_state:
     st.session_state.fenster_geraete = []
+if "offener_expander_id" not in st.session_state:
+    st.session_state.offener_expander_id = None
 
 # ---------- Formular: Gerät hinzufügen ----------
 st.subheader("Gerät hinzufügen")
@@ -120,14 +151,27 @@ if hat_freie_dauer and not fenster_suchen:
         std, mi = 0, 0
     dauer = (std * 60 + mi) / 60
 
-prio = "niedrig"
+prio = "normal"
 wunsch = None
-if not fenster_suchen:
+
+if fenster_suchen:
+    prio = st.selectbox(
+        "Priorität",
+        ["hoch", "normal", "niedrig"],
+        index=1,
+        key="prio_fenster_neu",
+    )
+else:
     c4, c5 = st.columns(2)
     prio = c4.selectbox("Priorität", ["hoch", "normal", "niedrig"], index=1)
     wunsch_an = c5.checkbox("Wunschzeit setzen")
     if wunsch_an:
-        wunsch = c5.slider("Wunschzeit", 0, 47, 12, format_func=zeit_text)
+        wunsch = c5.select_slider(
+            "Wunschzeit",
+            options=list(range(48)),
+            value=12,
+            format_func=zeit_im_horizont,
+        )
 
 beziehung = None
 if geraet == "Trockner" and not fenster_suchen:
@@ -162,7 +206,15 @@ if st.button("Hinzufügen"):
         st.error("Bitte eine Dauer grösser als 0 Stunden eingeben.")
     elif fenster_suchen:
         st.session_state.zaehler += 1
-        st.session_state.fenster_geraete.append({"id": f"{geraet}_{st.session_state.zaehler}", "geraet": geraet, "programm": programm})
+        st.session_state.fenster_geraete.append({
+            "id": f"{geraet}_{st.session_state.zaehler}",
+            "geraet": geraet,
+            "programm": programm, 
+            "dauer_h": 1.0, 
+            "prioritaet": prio, 
+            "wunschzeit_h": None,
+            })
+        
         st.session_state.plan_fertig = False
     else:
         st.session_state.zaehler += 1
@@ -189,8 +241,18 @@ if (
     st.info("Die Einstellungen wurden geändert. Bitte den Plan neu berechnen.")
 
 zu_loeschen = None
+ungueltige_dauer = False
+zu_fenster = None
+
 for i, a in enumerate(st.session_state.auftraege):
-    with st.expander(f"{a['geraet']}: {a['programm']} ({dauer_text(a['dauer_h'])}, Prio {a['prioritaet']})"):
+    expander_col, x_col = st.columns([0.96, 0.04], vertical_alignment="top")
+
+    with expander_col.expander(
+        f"{a['geraet']}: {a['programm']} "
+        f"({dauer_text(a['dauer_h'])}, Prio {a['prioritaet']})",
+        expanded=st.session_state.get("offener_expander_id") == a["id"],
+    ):
+
         e1, e2, e3 = st.columns(3)
         neue_prio = e1.selectbox("Priorität", ["hoch", "normal", "niedrig"],
                                  index=["hoch", "normal", "niedrig"].index(a["prioritaet"]),
@@ -200,12 +262,18 @@ for i, a in enumerate(st.session_state.auftraege):
                                   key=f"wan_{a['id']}")
         neue_wunsch = None
         if wunsch_an_e:
-            neue_wunsch = e2.slider("Wunschzeit", 0, 47,
-                                    int(wunsch_alt) if wunsch_alt is not None else 12,
-                                    format_func=zeit_text,
-                                    key=f"wsl_{a['id']}")
+            neue_wunsch = e2.select_slider("Wunschzeit", options=list(range(48)),
+                                           value=int(wunsch_alt) if wunsch_alt is not None else 12,
+                                           format_func=zeit_im_horizont,
+                                           key=f"wsl_{a['id']}")
         neue_dauer = a["dauer_h"]
         if GERAETE[a["geraet"]]["typ"] not in ("fix", "kurz"):
+            fenster_suchen_e = st.checkbox(
+                "Fenster suchen (Dauer offen)",
+                key=f"fenster_edit_{a['id']}",
+            )
+            if fenster_suchen_e:
+                zu_fenster = i
             gesamt_min = min(max(int(round(a["dauer_h"] * 60)), 0), 48 * 60)
             std_alt, min_alt = divmod(gesamt_min, 60)
             std_alt = min(max(int(std_alt), 0), 48)
@@ -229,15 +297,34 @@ for i, a in enumerate(st.session_state.auftraege):
 
         if (neue_prio != a["prioritaet"] or neue_wunsch != a["wunschzeit_h"]
                 or abs(neue_dauer - a["dauer_h"]) > 1e-9):
-            if neue_dauer > 0:
+            if neue_dauer <= 0:
+                ungueltige_dauer = True
+                plan_verwerfen()
+                st.error("Bitte eine Dauer grösser als 0 Minuten eingeben.")
+            else:
                 a["prioritaet"] = neue_prio
                 a["wunschzeit_h"] = neue_wunsch
                 a["dauer_h"] = neue_dauer
                 plan_verwerfen()
                 st.rerun()
 
-        if st.button("Entfernen", key=f"del_{a['id']}"):
+    with x_col:
+        if st.button("✕", key=f"x_auftrag_{a['id']}", help="Gerät entfernen"):
             zu_loeschen = i
+
+if zu_fenster is not None:
+    a = st.session_state.auftraege.pop(zu_fenster)
+    st.session_state.fenster_geraete.append({
+        "id": a["id"],
+        "geraet": a["geraet"],
+        "programm": a["programm"],
+        "dauer_h": a["dauer_h"],
+        "prioritaet": a["prioritaet"],
+        "wunschzeit_h": a["wunschzeit_h"],
+    })
+    plan_verwerfen()
+    st.session_state.offener_expander_id = a["id"]
+    st.rerun()
 
 if zu_loeschen is not None:
     id_zu_loeschen = st.session_state.auftraege[zu_loeschen]["id"]
@@ -251,32 +338,58 @@ if zu_loeschen is not None:
     st.rerun()
 
 zu_loeschen_f = None
+zu_fest = None
+
 for i, f in enumerate(st.session_state.fenster_geraete):
-    c_x, c_y = st.columns([4, 1])
-    c_x.write(f"Fenster gesucht für: {f['geraet']} ({f['programm']})")
-    if c_y.button("Entfernen", key=f"delf_{f['id']}"):
-        zu_loeschen_f = i
+    expander_col, x_col = st.columns([0.96, 0.04], vertical_alignment="top")
+
+    with expander_col.expander(
+        f"{f['geraet']}: {f['programm']} (Fenster suchen)",
+        expanded=st.session_state.get("offener_expander_id") == f["id"],
+    ):
+
+        fenster_aktiv = st.checkbox(
+            "Fenster suchen (Dauer offen)",
+            value=True,
+            key=f"fenster_mode_{f['id']}",
+        )
+
+        if not fenster_aktiv:
+            zu_fest = i
+
+        with x_col:
+            if st.button("✕", key=f"x_fenster_{f['id']}", help="Fenster entfernen"):
+                zu_loeschen_f = i
+
+if zu_fest is not None:
+    f = st.session_state.fenster_geraete.pop(zu_fest)
+    nummer = int(f["id"].rsplit("_", 1)[1])
+
+    a = erstelle_auftrag(
+        f["geraet"],
+        f["programm"],
+        nummer,
+        dauer_h=f.get("dauer_h", 1.0),
+        prioritaet=f.get("prioritaet", "normal"),
+        wunschzeit_h=f.get("wunschzeit_h"),
+    )
+    st.session_state.auftraege.append(a)
+    plan_verwerfen()
+    st.session_state.offener_expander_id = f["id"]
+    st.rerun()
+
 if zu_loeschen_f is not None:
     st.session_state.fenster_geraete.pop(zu_loeschen_f)
     plan_verwerfen()
     st.rerun()
 
-if not st.session_state.auftraege and not st.session_state.fenster_geraete:
-    st.info("Noch keine Geräte hinzugefügt.")
-else:
-    if st.button("Liste leeren"):
-        st.session_state.auftraege = []
-        st.session_state.fenster_geraete = []
-        plan_verwerfen()
-        st.rerun()
-
 
 # ---------- Planung ----------
 
-if (st.session_state.auftraege or st.session_state.fenster_geraete) and st.button("Plan berechnen"):
+if (st.session_state.auftraege or st.session_state.fenster_geraete) and st.button("Plan berechnen", disabled=ungueltige_dauer):
     planer, ohne, rest = plane(st.session_state.auftraege, prognose,
                                aktuelle_stunde=start_h, modus=modus,
-                               modus_netz=modus_netz)
+                               modus_netz=modus_netz, horizont_ende=start_h + 48)
     st.session_state.planer = planer
     st.session_state.ohne = ohne
     st.session_state.rest = rest
@@ -286,68 +399,170 @@ if (st.session_state.auftraege or st.session_state.fenster_geraete) and st.butto
 if st.session_state.plan_fertig:
     planer = st.session_state.planer
     ohne = st.session_state.ohne
-    rest = list(st.session_state.rest)
+    rest = st.session_state.rest.copy()
     schwelle = MIN_SOLARANTEIL if modus_netz == "wenig_netz" else 0.3
 
     # ---------- Zeitfenster wählen ----------
     gewaehlt = []
-    if st.session_state.fenster_geraete:
-        st.subheader("Vorgeschlagene Zeitfenster")
 
+    if st.session_state.fenster_geraete:
+        st.subheader("Automatisch zugeteilte Zeitfenster")
+
+        # Bereits durch plane() eingeplante Geräte als belegt übernehmen.
         belegt_plan = {
             f"fix_{aid}": eintrag
             for aid, eintrag in planer.items()
             if eintrag["start_h"] is not None
         }
 
-        for f in st.session_state.fenster_geraete:
+        prioritaet_rang = {"hoch": 0, "normal": 1, "niedrig": 2}
+
+        # Hohe Priorität zuerst; bei gleicher Priorität kürzere Dauer zuerst.
+        fenster_sortiert = sorted(
+            st.session_state.fenster_geraete,
+            key=lambda f: (
+                prioritaet_rang.get(f.get("prioritaet", "normal"), 1),
+                f.get("dauer_h", 1.0),
+                f["id"],
+            ),
+        )
+
+        for f in fenster_sortiert:
             leistung = leistung_von(f["geraet"], f["programm"])
-            fenster = finde_fenster(leistung, rest, ab_stunde=start_h,
-                                    min_solaranteil=schwelle)
-            
-            st.write(f"**{f['geraet']}** ({f['programm']}, {leistung:.0f} W)")
+            ziel_dauer = float(f.get("dauer_h", 1.0))
 
-            if not fenster:
-                st.write("Kein passendes Fenster mehr frei.")
+            fenster = finde_fenster(
+                leistung,
+                rest,
+                ab_stunde=start_h,
+                min_solaranteil=schwelle,
+            )
+
+            plan_ende = start_h + 48
+            fenster = [
+                (s, min(e, plan_ende), min(d, plan_ende - s))
+                for s, e, d in fenster
+                if s < plan_ende
+            ]
+
+            # Alle konfliktfreien halbstündigen Startmöglichkeiten sammeln.
+            kandidaten_fenster = []
+
+            for s, e, _ in fenster:
+                # Die gewünschte Dauer wird bei Bedarf auf das verfügbare
+                # Fenster gekürzt. Geplant wird in 30-Minuten-Schritten.
+                verfuegbare_dauer = math.floor((e - s) * 2 + 1e-9) / 2
+                dauer = min(ziel_dauer, verfuegbare_dauer)
+                dauer = math.floor(dauer * 2 + 1e-9) / 2
+
+                if dauer < 0.5:
+                    continue
+
+                erster_start = math.ceil(s * 2 - 1e-9)
+                letzter_start = math.floor((e - dauer) * 2 + 1e-9)
+
+                for schritt in range(erster_start, letzter_start + 1):
+                    von = schritt / 2
+
+                    kandidat = {
+                        "geraet": f["geraet"],
+                        "programm": f["programm"],
+                        "dauer_h": dauer,
+                    }
+
+                    # Überlappende Zeitfenster gar nicht erst anbieten.
+                    if konflikte(kandidat, von, belegt_plan):
+                        continue
+
+                    solar_wh = solar_energie(von, leistung, dauer, rest)
+                    gesamt_wh = leistung * dauer
+                    solaranteil = solar_wh / gesamt_wh if gesamt_wh > 0 else 0.0
+
+                    # Auch die konkrete halbstündige Auswahl muss die
+                    # Solar-Schwelle erfüllen.
+                    if solaranteil + 1e-9 < schwelle:
+                        continue
+
+                    kandidaten_fenster.append({
+                        "von": von,
+                        "bis": von + dauer,
+                        "dauer": dauer,
+                        "solar_wh": solar_wh,
+                        "gesamt_wh": gesamt_wh,
+                        "solaranteil": solaranteil,
+                    })
+
+            st.write(
+                f"**{f['geraet']}** – {f['programm']} "
+                f"({leistung:.0f} W, Prio {f.get('prioritaet', 'normal')})"
+            )
+
+            if not kandidaten_fenster:
+                st.warning("Kein konfliktfreies passendes Zeitfenster mehr frei.")
                 continue
 
-            optionen = [f"{zeit_text(s)} bis {zeit_text(e)} (bis zu {dauer_text(d)})"
-                        for s, e, d in fenster]
-            wahl = st.radio("Fenster wählen", optionen, key=f"wahl_{f['id']}")
-            s, e, _ = fenster[optionen.index(wahl)]
-
-            c_a, c_b = st.columns(2)
-            von_start = math.ceil(s * 2 - 1e-9)
-            bis_ende = math.floor(e * 2 + 1e-9)
-            von_optionen = [x / 2 for x in range(von_start, bis_ende)]
-            if not von_optionen:
-                st.write("Kein auswählbarer halbstündiger Start innerhalb dieses Fensters.")
-                continue
-
-            von = c_a.select_slider("Von", options=von_optionen,
-                                    value=von_optionen[0],
-                                    format_func=zeit_text,
-                                    key=f"von_{f['id']}_{s}")
-            bis_optionen = [x / 2 for x in range(int(von * 2) + 1, bis_ende + 1)]
-            bis = c_b.select_slider("Bis", options=bis_optionen,
-                                    value=bis_optionen[min(1, len(bis_optionen) - 1)],
-                                    format_func=zeit_text,
-                                    key=f"bis_{f['id']}_{s}")
-
-            kandidat = {"geraet": f["geraet"], "programm": f["programm"], "dauer_h": bis - von}
-
-            if konflikte(kandidat, von, belegt_plan):
-                st.warning(
-                    "Dieser Zeitraum überschneidet sich mit einem anderen "
-                    "Auftrag oder überschreitet die Gerätekapa­zität. "
-                    "Bitte wähle einen anderen Zeitraum."
+            # Solarreichste und früheste Möglichkeit zuerst:
+            # Sie ist die vorausgewählte Empfehlung.
+            kandidaten_fenster.sort(
+                key=lambda k: (
+                    -k["solaranteil"],
+                    -k["solar_wh"],
+                    k["von"],
                 )
-                continue
+            )
 
-            gesamt_wh = leistung * (bis - von)
-            solar_wh = solar_energie(von, leistung, bis - von, rest)
+            # Ein neuer Widget-Schlüssel wird erzeugt, wenn sich die gültigen
+            # Möglichkeiten geändert haben. So bleibt keine veraltete Auswahl hängen.
+            signatur = hash(
+                tuple(
+                    (round(k["von"] * 2), round(k["bis"] * 2))
+                    for k in kandidaten_fenster
+                )
+            )
+
+
+            wahl_index = st.selectbox(
+                "Zeitfenster wählen – Empfehlung ist vorausgewählt",
+                options=list(range(len(kandidaten_fenster))),
+                index=0,
+                format_func=lambda i: (
+                    f"{'Empfehlung: ' if i == 0 else ''}"
+                    f"{zeit_im_horizont(kandidaten_fenster[i]['von'])} bis "
+                    f"{zeit_im_horizont(kandidaten_fenster[i]['bis'])} "
+                    f"({dauer_text(kandidaten_fenster[i]['dauer'])}, "
+                    f"{kandidaten_fenster[i]['solaranteil'] * 100:.0f} % Solar)"
+                ),
+                key=f"fensterwahl_{f['id']}_{signatur}",
+            )
+
+            beste_wahl = kandidaten_fenster[wahl_index]
+
+            von = beste_wahl["von"]
+            bis = beste_wahl["bis"]
+            solar_wh = beste_wahl["solar_wh"]
+            gesamt_wh = beste_wahl["gesamt_wh"]
+
+            st.success(
+                f"Automatisch zugeteilt: "
+                f"{zeit_im_horizont(von)} bis {zeit_im_horizont(bis)} "
+                f"({dauer_text(bis - von)}, "
+                f"{beste_wahl['solaranteil'] * 100:.0f} % Solar)"
+            )
+
+            # Die Zuteilung für weitere Geräte blockieren und Solar abziehen.
             abziehen(rest, von, leistung, bis - von)
-            gewaehlt.append((f["geraet"], f["programm"], von, bis, solar_wh, gesamt_wh - solar_wh))
+
+            gewaehlt.append(
+                (
+                    f["geraet"],
+                    f["programm"],
+                    von,
+                    bis,
+                    solar_wh,
+                    gesamt_wh - solar_wh,
+                )
+            )
+
             belegt_plan[f["id"]] = {
                 "geraet": f["geraet"],
                 "programm": f["programm"],
@@ -361,8 +576,8 @@ if st.session_state.plan_fertig:
         if e["start_h"] is None:
             continue
         zeilen.append({"Gerät": e["geraet"], "Programm": e["programm"],
-                       "Start": zeit_text(e["start_h"]),
-                       "Ende": zeit_text(e["ende_h"]),
+                       "Start": zeit_im_horizont(e["start_h"]),
+                       "Ende": zeit_im_horizont(e["ende_h"]),
                        "Dauer": dauer_text(e["ende_h"] - e["start_h"]),
                        "Solar (Wh, skaliert)": e["solar_wh"],
                        "Netz (Wh)": e["netz_wh"],
@@ -371,7 +586,8 @@ if st.session_state.plan_fertig:
     for g, p, von, bis, solar_wh, netz_wh in gewaehlt:
         gesamt = solar_wh + netz_wh
         zeilen.append({"Gerät": g, "Programm": p,
-                       "Start": zeit_text(von), "Ende": zeit_text(bis),
+                       "Start": zeit_im_horizont(von),
+                       "Ende": zeit_im_horizont(bis),
                        "Dauer": dauer_text(bis - von),
                        "Solar (Wh, skaliert)": solar_wh,
                        "Netz (Wh)": netz_wh, 
@@ -389,11 +605,174 @@ if st.session_state.plan_fertig:
     if ohne:
         st.warning("Kein Platz im Plan: " + ", ".join(f"{aid.rsplit('_', 1)[0]} ({g})" for aid, g in ohne))
 
-    st.subheader("Prognose und verbleibende Solarleistung")
-    heute = pd.Timestamp.now(tz="Europe/Zurich").normalize().tz_localize(None)
-    zeiten = pd.date_range(start=heute, periods=len(prognose), freq="h")
-    tabelle = pd.DataFrame({"Prognose (W, skaliert)": list(prognose), "Rest (W, skaliert)": list(rest)}, index=zeiten)
-    st.line_chart(tabelle)
+    st.subheader("Prognose, Verbrauch und verbleibende Solarleistung")
+
+
+    verbrauch_pro_stunde = [0.0] * len(prognose)
+
+
+    def add_verbrauch(start_h, ende_h, leistung_w):
+        for stunde in range(len(verbrauch_pro_stunde)):
+            ueberlappung_h = max(
+                0.0,
+                min(ende_h, stunde + 1) - max(start_h, stunde),
+            )
+            verbrauch_pro_stunde[stunde] += leistung_w * ueberlappung_h
+
+
+    for eintrag in planer.values():
+        if eintrag["start_h"] is None:
+            continue
+
+        dauer_h = eintrag["ende_h"] - eintrag["start_h"]
+        if dauer_h > 0:
+            leistung_w = eintrag["gesamt_wh"] / dauer_h
+            add_verbrauch(
+                eintrag["start_h"],
+                eintrag["ende_h"],
+                leistung_w,
+            )
+
+    for geraet, programm, von, bis, _solar_wh, _netz_wh in gewaehlt:
+        add_verbrauch(von, bis, leistung_von(geraet, programm))
+
+
+    prognose_werte = (
+        pd.to_numeric(pd.Series(prognose), errors="coerce")
+        .replace([float("inf"), float("-inf")], 0)
+        .fillna(0)
+        .clip(lower=0)
+        .tolist()
+    )
+
+
+    rest_werte = [
+        max(0.0, pv - verbrauch)
+        for pv, verbrauch in zip(prognose_werte, verbrauch_pro_stunde)
+    ]
+
+    # Zeitpunkte der Prognose bleiben auf vollen Stunden.
+    diagramm_start = pd.Timestamp(prognose_start).tz_localize(None)
+    zeiten = pd.date_range(
+        start=diagramm_start,
+        periods=len(prognose),
+        freq="h",
+    )
+
+    tabelle = pd.DataFrame(
+        {
+            "Prognose (W, skaliert)": prognose_werte,
+            "Rest (W, skaliert)": rest_werte,
+            "Verbrauch (W, Geräte)": verbrauch_pro_stunde,
+        },
+        index=zeiten,
+    )
+
+    # Vergangene Stunden aus der Anzeige entfernen.
+    diagramm_von = pd.Timestamp(horizont_start).tz_localize(None)
+    diagramm_bis = diagramm_von + pd.Timedelta(hours=48)
+
+    tabelle = tabelle.loc[
+        (tabelle.index >= diagramm_von)
+        & (tabelle.index < diagramm_bis)
+    ]
+
+    plot_df = (
+        tabelle.rename_axis("Zeit")
+        .reset_index()
+        .melt(
+            id_vars="Zeit",
+            var_name="Reihe",
+            value_name="Leistung",
+        )
+    )
+
+    plot_df["Reihe"] = plot_df["Reihe"].map({
+        "Prognose (W, skaliert)": "Prognose",
+        "Rest (W, skaliert)": "Rest",
+        "Verbrauch (W, Geräte)": "Verbrauch",
+    })
+
+
+    plot_df["Energie_Wh"] = plot_df["Leistung"]
+
+    reihenfolge = ["Prognose", "Rest", "Verbrauch"]
+
+
+    tooltip_df = (
+        plot_df.pivot(
+            index="Zeit",
+            columns="Reihe",
+            values="Energie_Wh",
+        )
+        .reset_index()
+    )
+    tooltip_df.columns.name = None
+
+    nearest = alt.selection_point(
+        fields=["Zeit"],
+        nearest=True,
+        on="pointerover",
+        clear="view:pointerleave",
+        empty=False,
+    )
+
+    line = alt.Chart(plot_df).mark_line().encode(
+        x=alt.X("Zeit:T", title="Zeit"),
+        y=alt.Y("Leistung:Q", title="Leistung (W)"),
+        color=alt.Color(
+            "Reihe:N",
+            sort=reihenfolge,
+            scale=alt.Scale(
+                domain=reihenfolge,
+                range=["#1f77b4", "#9edae5", "#ff7f0e"],
+            ),
+            title=None,
+        ),
+    )
+
+    hervorgehobene_punkte = line.mark_point(size=55).encode(
+        opacity=alt.condition(nearest, alt.value(1), alt.value(0)),
+    )
+
+    tooltip_felder = [
+        alt.Tooltip(
+            "Zeit:T",
+            title="Tag und Uhrzeit",
+            format="%d.%m.%Y %H:%M",
+        ),
+        alt.Tooltip("Verbrauch:Q", title="Verbrauch (Wh)", format=",.0f"),
+        alt.Tooltip("Rest:Q", title="Rest (Wh)", format=",.0f"),
+        alt.Tooltip("Prognose:Q", title="Prognose (Wh)", format=",.0f"),
+    ]
+
+    selectors = (
+        alt.Chart(tooltip_df)
+        .mark_point(opacity=0)
+        .encode(
+            x=alt.X("Zeit:T"),
+            tooltip=tooltip_felder,
+        )
+        .add_params(nearest)
+    )
+
+    tooltip_linie = (
+        alt.Chart(tooltip_df)
+        .mark_rule(color="gray")
+        .encode(
+            x="Zeit:T",
+            opacity=alt.condition(nearest, alt.value(0.35), alt.value(0)),
+        )
+    )
+
+    chart = alt.layer(
+        line,
+        hervorgehobene_punkte,
+        tooltip_linie,
+        selectors,
+    ).properties(height=300)
+
+    st.altair_chart(chart, width="stretch")
 
     #    python -m streamlit run src/app.py
     #    taskkill /F /IM python.exe

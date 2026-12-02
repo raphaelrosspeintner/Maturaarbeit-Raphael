@@ -93,13 +93,11 @@ print()
 print("Spearman Korrelation:")
 print(f"{'Faktor':<30} {'Spearmanr':<15} {'P-Wert':<15}\n")
 
-spearman_ergebnisse = {}
 for spalte in df_numerisch.columns:
     if spalte == "leistung_median":
         continue
     gemeinsam = df_numerisch[[spalte, "leistung_median"]].dropna()
     korr, p_wert = spearmanr(gemeinsam[spalte], gemeinsam["leistung_median"])
-    spearman_ergebnisse[spalte] = korr
     print(f"{spalte:<30} {korr:>+.4f}        {p_wert:.2e}")
 
 print()

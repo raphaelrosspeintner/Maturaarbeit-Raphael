@@ -3,10 +3,8 @@ import numpy as np
 import pickle
 import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import mean_absolute_error, r2_score
 from solar_konfiguration import SOLAR_SKALIERUNG
-from pathlib import Path
 from pvlib import solarposition
 
 
