@@ -32,7 +32,7 @@ df["sonnen_azimuth"] = pos["azimuth"].values
 df["sonnen_elevation"] = pos["elevation"].values
 
 
-START_DATUM = pd.Timestamp("2026-01-01")
+START_DATUM = pd.Timestamp("2025-10-01")
 MAX_DATUM = pd.Timestamp("2026-10-17")
 df["Uhrzeit"] = pd.to_datetime(df["Uhrzeit"], format="mixed")
 ende_exklusiv = MAX_DATUM + pd.Timedelta(days=1)
@@ -144,7 +144,7 @@ else:
 print("\nCross-Validation nach Kalendermonaten:")
 
 monate = df["Uhrzeit"].dt.to_period("M")
-letzte_monate = sorted(monate.unique())[-5:]
+letzte_monate = sorted(monate.unique())[1:]
 
 for monat in letzte_monate:
     cv_train_mask = df["Uhrzeit"] < monat.start_time
@@ -188,7 +188,7 @@ for monat in letzte_monate:
 wichtig = pd.Series(modell.feature_importances_, index=FEATURES).sort_values()
 wichtig.plot(kind="barh", title="Feature Importance")
 plt.tight_layout()
-plt.savefig("ergebnisse/feature_importance_v5.png", dpi=150)
+plt.savefig("ergebnisse/feature_importance_v6.png", dpi=150)
 plt.close()
 
 test_df["Predicted"] = prediction
@@ -207,7 +207,7 @@ plt.plot(letzte["Uhrzeit"], letzte["Predicted"], label="Vorhergesagte Leistung")
 plt.legend()
 plt.title("Vorhersage vs. Messung (letzte 31 Tage)")
 plt.tight_layout()
-plt.savefig("ergebnisse/vorhersage_vs_messung_v8.png", dpi=150)
+plt.savefig("ergebnisse/vorhersage_vs_messung_v9.png", dpi=150)
 plt.close()
 
 modell.fit(x, y)

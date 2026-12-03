@@ -33,7 +33,7 @@ master_df["Stunde"] = master_df["Uhrzeit"].dt.hour
 master_df["Monat"] = master_df["Uhrzeit"].dt.month
 
 klare_tage = master_df[master_df["cloud_cover_total"] < 15]
-tagesprofil = klare_tage.groupby("Stunde")["leistung_median"].agg(["mean", "median", "count"])
+tagesprofil = klare_tage.groupby("Stunde")["leistung_mittel"].agg(["mean", "count"])
 print(tagesprofil)
 
 plt.figure(figsize=(10, 5))
@@ -42,7 +42,7 @@ plt.xlabel("Stunde des Tages")
 plt.ylabel("Durchschnittliche Solarleistung [W, skaliert]")
 plt.title("Tagesprofil an klaren Tagen")
 plt.grid(True)
-plt.savefig("ergebnisse/tagesprofil_verschattung_v4.png", dpi=300)
+plt.savefig("ergebnisse/tagesprofil_verschattung_v4_mittel.png", dpi=300)
 plt.show(block=False)
 
 
@@ -63,7 +63,7 @@ print()
 
 print("Wie beinflussen die Wetterdaten die Solarproduktion?")
 
-leistung_korr: pd.Series = korrelations_matrix["leistung_median"].sort_values(ascending=False)
+leistung_korr: pd.Series = korrelations_matrix["leistung_mittel"].sort_values(ascending=False)
 print(f"{'Faktor':<30} {'Korrelation':<15} {'Interpretation':<30}\n")
 for faktor, wert in leistung_korr.items():
     wert_gerundet = round(wert, 4)
@@ -94,10 +94,10 @@ print("Spearman Korrelation:")
 print(f"{'Faktor':<30} {'Spearmanr':<15} {'P-Wert':<15}\n")
 
 for spalte in df_numerisch.columns:
-    if spalte == "leistung_median":
+    if spalte == "leistung_mittel":
         continue
-    gemeinsam = df_numerisch[[spalte, "leistung_median"]].dropna()
-    korr, p_wert = spearmanr(gemeinsam[spalte], gemeinsam["leistung_median"])
+    gemeinsam = df_numerisch[[spalte, "leistung_mittel"]].dropna()
+    korr, p_wert = spearmanr(gemeinsam[spalte], gemeinsam["leistung_mittel"])
     print(f"{spalte:<30} {korr:>+.4f}        {p_wert:.2e}")
 
 print()
@@ -127,9 +127,9 @@ def berechne_korrelation(df, name):
     print(f"--- {name} (n={len(df):,}) ---")
     zeilen = []
     for spalte in wetter_spalten:
-        gemeinsam = df[[spalte, "leistung_median"]].dropna()
+        gemeinsam = df[[spalte, "leistung_mittel"]].dropna()
         if len(gemeinsam) > 10:
-            r, p = spearmanr(gemeinsam[spalte], gemeinsam["leistung_median"])
+            r, p = spearmanr(gemeinsam[spalte], gemeinsam["leistung_mittel"])
             zeilen.append({"Faktor": spalte, "Spearman_r": round(r, 4), "p-Wert": p})
     ergebnis = pd.DataFrame(zeilen).sort_values("Spearman_r", ascending=False)
     print(ergebnis.to_string(index=False))
@@ -144,10 +144,10 @@ res_4 = berechne_korrelation(stufe_4, "Stufe 4: final")
 vergleich = pd.DataFrame({"Stufe1_alle": res_1, "Stufe2_global_tilted_irradiance20": res_2, "Stufe3_ohne_Verschattung": res_3, "Stufe4_final": res_4})
 print("Vergleich aller Filterstufen:")
 print(vergleich)
-vergleich.to_csv("daten/verarbeitet/Korrelations_vergleich_filterstufen_v4.csv")
+vergleich.to_csv("daten/verarbeitet/Korrelations_vergleich_filterstufen_v5_mittel.csv")
 print()
 
-stufe_4["performance_ratio"] = stufe_4["leistung_median"] / stufe_4["global_tilted_irradiance"]
+stufe_4["performance_ratio"] = stufe_4["leistung_mittel"] / stufe_4["global_tilted_irradiance"]
 stufe_4["performance_ratio"] = stufe_4["performance_ratio"].replace([np.inf, -np.inf], np.nan)
 stufe_4 = stufe_4.dropna(subset=["performance_ratio"])
 
@@ -160,8 +160,8 @@ print("Multible Regression: Einfluss von Wetterfaktoren auf Leistung")
 print()
 
 regressions_spalten = ["global_tilted_irradiance", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "temp_2m"]
-df_regression = stufe_4[["leistung_median"] + regressions_spalten].dropna()
-formel = "leistung_median ~ global_tilted_irradiance + cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
+df_regression = stufe_4[["leistung_mittel"] + regressions_spalten].dropna()
+formel = "leistung_mittel ~ global_tilted_irradiance + cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
 
 model = ols(formel, data=df_regression).fit()
 print(model.params)
@@ -183,7 +183,7 @@ print()
 
 print("Modell ohne Global Tilting Irradiance:")
 print()
-formel_2 = "leistung_median ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
+formel_2 = "leistung_mittel ~ cloud_cover_low + cloud_cover_mid + cloud_cover_high + temp_2m"
 model_ohne_gti = ols(formel_2, data=df_regression).fit()
 print(f"R-squared: {model_ohne_gti.rsquared:.4f}")
 print(model_ohne_gti.params)
