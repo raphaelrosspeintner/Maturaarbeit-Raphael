@@ -1,44 +1,77 @@
 {
   "auftraege": [
     {
-      "id": "Waschmaschine_49",
+      "id": "Waschmaschine_51",
       "geraet": "Waschmaschine",
-      "programm": "Baumwolle Eco 60 °C (8 kg)",
-      "leistung_w": 301.67597765363126,
-      "dauer_h": 2.9833333333333334,
+      "programm": "Baumwolle 60 °C (8 kg)",
+      "leistung_w": 543.6241610738255,
+      "dauer_h": 2.4833333333333334,
       "beziehung": null,
       "prioritaet": "normal",
-      "wunschzeit_h": 17
+      "wunschzeit_h": null
     },
     {
-      "id": "Trockner_50",
+      "id": "Trockner_52",
       "geraet": "Trockner",
       "programm": "Baumwolle schranktrocken 800 U/min",
       "leistung_w": 1911.290322580645,
       "dauer_h": 2.066666666666667,
       "beziehung": [
         "nach",
-        "Waschmaschine_49"
+        "Waschmaschine_51"
       ],
+      "prioritaet": "normal",
+      "wunschzeit_h": null
+    },
+    {
+      "id": "Geschirrspüler_53",
+      "geraet": "Geschirrspüler",
+      "programm": "Normal 50 °C",
+      "leistung_w": 1200.0,
+      "dauer_h": 1.0,
+      "beziehung": null,
+      "prioritaet": "hoch",
+      "wunschzeit_h": null
+    }
+  ],
+  "fenster_geraete": [
+    {
+      "id": "Staubsauger_54",
+      "geraet": "Staubsauger",
+      "programm": "Med",
+      "dauer_h": 1.0,
       "prioritaet": "normal",
       "wunschzeit_h": null
     }
   ],
-  "fenster_geraete": [],
   "geplanter_plan": [
     {
-      "id": "Waschmaschine_49",
-      "geraet": "Waschmaschine",
-      "programm": "Baumwolle Eco 60 °C (8 kg)",
-      "start_at": "2026-12-04T14:30:00+01:00",
-      "end_at": "2026-12-04T17:29:00+01:00"
+      "id": "Geschirrspüler_53",
+      "geraet": "Geschirrspüler",
+      "programm": "Normal 50 °C",
+      "start_at": "2026-12-05T11:00:00+01:00",
+      "end_at": "2026-12-05T12:00:00+01:00"
     },
     {
-      "id": "Trockner_50",
+      "id": "Waschmaschine_51",
+      "geraet": "Waschmaschine",
+      "programm": "Baumwolle 60 °C (8 kg)",
+      "start_at": "2026-12-05T12:00:00+01:00",
+      "end_at": "2026-12-05T14:29:00+01:00"
+    },
+    {
+      "id": "Trockner_52",
       "geraet": "Trockner",
       "programm": "Baumwolle schranktrocken 800 U/min",
-      "start_at": "2026-12-04T17:29:00+01:00",
-      "end_at": "2026-12-04T19:33:00+01:00"
+      "start_at": "2026-12-05T14:29:00+01:00",
+      "end_at": "2026-12-05T16:33:00+01:00"
+    },
+    {
+      "id": "Staubsauger_54",
+      "geraet": "Staubsauger",
+      "programm": "Med",
+      "start_at": "2026-12-06T12:00:00+01:00",
+      "end_at": "2026-12-06T13:00:00+01:00"
     }
   ],
   "modus": "solar",

@@ -140,6 +140,32 @@ else:
         f"{mean_absolute_error(y_test, baseline_stunde):.1f} W"
     )
 
+print("\nTageslicht-Vergleich (nur Stunden mit Sonnenhöhe > 0):")
+
+# Alle Arrays müssen gleich lang sein und in derselben Test-Reihenfolge stehen.
+y_test_np = y_test.to_numpy()
+baseline_stunde_np = baseline_stunde.to_numpy()
+
+assert len(sonne) == len(y_test_np) == len(prediction) == len(baseline) == len(baseline_stunde_np)
+
+anzahl_tag = int(sonne.sum())
+print(f"  Anzahl Tageslicht-Teststunden: {anzahl_tag}")
+
+if anzahl_tag == 0:
+    print("  Keine Tageslicht-Teststunden vorhanden; MAE nicht berechenbar.")
+else:
+    y_tag = y_test_np[sonne]
+
+    print(f"  Modell:                {mean_absolute_error(y_tag, prediction[sonne]):.1f} W")
+    print(f"  Baseline Mittelwert:   {mean_absolute_error(y_tag, baseline[sonne]):.1f} W")
+
+    if not baseline_stunde.isna().any():
+        print(
+            "  Baseline Stundenmedian: "
+            f"{mean_absolute_error(y_tag, baseline_stunde_np[sonne]):.1f} W"
+        )
+    else:
+        print("  Baseline Stundenmedian: nicht berechenbar (fehlender Trainingsmedian)")
 
 print("\nCross-Validation nach Kalendermonaten:")
 

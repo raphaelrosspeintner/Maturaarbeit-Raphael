@@ -133,6 +133,10 @@ verschattungsgrenze = 14
 stufe_3 = stufe_2[stufe_2["Stunde"] >= verschattungsgrenze].copy()
 
 mindest_schwelle = stufe_3["leistung_mittel"].quantile(0.05)
+print("Schwelle (5%-Quantil):", mindest_schwelle)
+print("Minimum:", stufe_3["leistung_mittel"].min())
+print("Anteil == Minimum:", (stufe_3["leistung_mittel"] == stufe_3["leistung_mittel"].min()).mean())
+print("Anzahl < Schwelle:", (stufe_3["leistung_mittel"] < mindest_schwelle).sum())
 stufe_4 = stufe_3[stufe_3["leistung_mittel"] >= mindest_schwelle].copy()
 
 print(f"Stufe 1: Alle Daten: {len(stufe_1):,} Zeilen")
