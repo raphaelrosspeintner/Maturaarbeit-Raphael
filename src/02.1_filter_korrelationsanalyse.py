@@ -15,7 +15,7 @@ MAX_DATUM = "2026-10-17"
 AUSSCHLUSS_START = "2026-08-11"
 AUSSCHLUSS_ENDE = "2026-08-14"
 
-datei = "daten/verarbeitet/solar_und_wetter_merged_v3.csv"
+datei = "daten/verarbeitet/solar_und_wetter_merged_v4.csv"
 master_df: DataFrame = pd.read_csv(datei)
 print(f"Datei geladen: {datei} ({len(master_df):,} Zeilen), Solarwerte skaliert x{SOLAR_SKALIERUNG}\n")
 
