@@ -209,8 +209,22 @@ if hat_freie_dauer and not fenster_suchen:
 
 prio = "normal"
 wunsch = None
+beziehung = None
+if geraet == "Trockner" and not fenster_suchen:
+    waschmaschinen = [a for a in st.session_state.auftraege
+                      if a["geraet"] == "Waschmaschine"]
+    if waschmaschinen:
+        nach_wasche = st.checkbox("Trockner trocknet gewaschene Wäsche")
+        if nach_wasche:
+            opt = {f"{a['id']} ({a['programm']})": a["id"] for a in waschmaschinen}
+            wahl_w = st.selectbox("Welche Waschmaschine?", list(opt.keys()))
+            beziehung = ("nach", opt[wahl_w])
 
-if fenster_suchen:
+if beziehung:
+    vorgaenger = next(a for a in st.session_state.auftraege if a["id"] == beziehung[1])
+    prio = vorgaenger.get("prioritaet", "normal")
+    st.caption(f"Priorität wird von der Waschmaschine übernommen ({prio}); Trockner startet direkt danach.")
+elif fenster_suchen:
     prio = st.selectbox(
         "Priorität",
         ["hoch", "normal", "niedrig"],
@@ -228,17 +242,6 @@ else:
             value=12,
             format_func=zeit_im_horizont,
         )
-
-beziehung = None
-if geraet == "Trockner" and not fenster_suchen:
-    waschmaschinen = [a for a in st.session_state.auftraege
-                      if a["geraet"] == "Waschmaschine"]
-    if waschmaschinen:
-        nach_wasche = st.checkbox("Trockner trocknet gewaschene Wäsche")
-        if nach_wasche:
-            opt = {f"{a['id']} ({a['programm']})": a["id"] for a in waschmaschinen}
-            wahl_w = st.selectbox("Welche Waschmaschine?", list(opt.keys()))
-            beziehung = ("nach", opt[wahl_w])
 
 # ---------- Verbrauchshinweis -----------
 leistung_hint = leistung_von(geraet, programm)
@@ -331,26 +334,64 @@ zu_fenster = None
 
 for i, a in enumerate(st.session_state.auftraege):
     expander_col, x_col = st.columns([0.96, 0.04], vertical_alignment="top")
+    beziehungs_text = ""
+    if a.get("beziehung") and a["beziehung"][0] == "nach":
+        vorgaenger = next((x for x in st.session_state.auftraege
+                           if x["id"] == a["beziehung"][1]), None)
+        if vorgaenger:
+            beziehungs_text = f" · nach {vorgaenger['geraet']}"
+            a["prioritaet"] = vorgaenger.get("prioritaet", "normal")
+            a["wunschzeit_h"] = None
 
     with expander_col.expander(
         f"{a['geraet']}: {a['programm']} "
-        f"({dauer_text(a['dauer_h'])}, Prio {a['prioritaet']})",
+        f"({dauer_text(a['dauer_h'])}, Prio {a['prioritaet']}){beziehungs_text}",
         expanded=st.session_state.get("offener_expander_id") == a["id"],
     ):
 
         e1, e2, e3 = st.columns(3)
-        neue_prio = e1.selectbox("Priorität", ["hoch", "normal", "niedrig"],
-                                 index=["hoch", "normal", "niedrig"].index(a["prioritaet"]),
-                                 key=f"prio_{a['id']}")
-        wunsch_alt = a["wunschzeit_h"]
-        wunsch_an_e = e2.checkbox("Wunschzeit", value=wunsch_alt is not None,
-                                  key=f"wan_{a['id']}")
-        neue_wunsch = None
-        if wunsch_an_e:
-            neue_wunsch = e2.select_slider("Wunschzeit", options=list(range(48)),
-                                           value=int(wunsch_alt) if wunsch_alt is not None else 12,
-                                           format_func=zeit_im_horizont,
-                                           key=f"wsl_{a['id']}")
+        beziehung = a.get("beziehung")
+        if beziehung and beziehung[0] == "nach":
+            vorgaenger = next((x for x in st.session_state.auftraege
+                               if x["id"] == beziehung[1]), None)
+            if vorgaenger:
+                neue_prio = vorgaenger.get("prioritaet", "normal")
+                neue_wunsch = None
+                st.info(f"Trocknet Wäsche von {vorgaenger['geraet']} ({vorgaenger['programm']}); "
+                        f"Start direkt nach Ende. Priorität: {neue_prio}.")
+            else:
+                a["beziehung"] = None
+                beziehung = None
+                neue_prio = a["prioritaet"]
+                neue_wunsch = a.get("wunschzeit_h")
+        else:
+            neue_prio = e1.selectbox("Priorität", ["hoch", "normal", "niedrig"],
+                                     index=["hoch", "normal", "niedrig"].index(a["prioritaet"]),
+                                     key=f"prio_{a['id']}")
+            wunsch_alt = a["wunschzeit_h"]
+            wunsch_an_e = e2.checkbox("Wunschzeit", value=wunsch_alt is not None,
+                                      key=f"wan_{a['id']}")
+            neue_wunsch = None
+            if wunsch_an_e:
+                neue_wunsch = e2.select_slider("Wunschzeit", options=list(range(48)),
+                                               value=int(wunsch_alt) if wunsch_alt is not None else 12,
+                                               format_func=zeit_im_horizont,
+                                               key=f"wsl_{a['id']}")
+        if a.get("beziehung") and a["beziehung"][0] == "nach":
+            vorgaenger = next((x for x in st.session_state.auftraege
+                               if x["id"] == a["beziehung"][1]), None)
+            if vorgaenger:
+                st.caption(f"Abhängigkeit: nach {vorgaenger['geraet']} – {vorgaenger['programm']}")
+            if st.button("Abhängigkeit entfernen", key=f"entferne_beziehung_{a['id']}"):
+                a["beziehung"] = None
+                st.session_state.geplanter_plan = [
+                    eintrag for eintrag in st.session_state.get("geplanter_plan", [])
+                    if eintrag.get("id") != a["id"]
+                ]
+                plan_verwerfen()
+                speichere_app_zustand()
+                st.rerun()
+
         neue_dauer = a["dauer_h"]
         if GERAETE[a["geraet"]]["typ"] not in ("fix", "kurz"):
             fenster_suchen_e = st.checkbox(
@@ -390,6 +431,11 @@ for i, a in enumerate(st.session_state.auftraege):
                 a["prioritaet"] = neue_prio
                 a["wunschzeit_h"] = neue_wunsch
                 a["dauer_h"] = neue_dauer
+                for abhaengiger in st.session_state.auftraege:
+                    bez = abhaengiger.get("beziehung")
+                    if bez and bez[0] == "nach" and bez[1] == a["id"]:
+                        abhaengiger["prioritaet"] = neue_prio
+                        abhaengiger["wunschzeit_h"] = None
                 plan_verwerfen()
                 speichere_app_zustand()
                 st.rerun()

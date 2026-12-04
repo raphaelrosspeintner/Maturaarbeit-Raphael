@@ -219,7 +219,11 @@ def finde_besten_start(a, verfuegbar_w, fruehste, modus, plan, modus_netz, horiz
     gesamt_wh = leistung * dauer
 
     w = a.get("wunschzeit_h")
-    if w is not None:
+    if a.get("_direkt_nach_vorgaenger"):
+        # Bei einer "nach"-Beziehung ist kein Wunschzeit-/Solar-Optimieren
+        # erlaubt: der Start ist exakt das Ende des Vorgängers.
+        cands = [fruehste] if fruehste + dauer <= horizont_h + 1e-9 else []
+    elif w is not None:
         t = max(fruehste, w - TOLERANZ_WUNSCH_H)
         cands = []
         while t <= w + TOLERANZ_WUNSCH_H + 1e-9:
@@ -235,7 +239,7 @@ def finde_besten_start(a, verfuegbar_w, fruehste, modus, plan, modus_netz, horiz
 
     bewertet = [(t, solar_energie(t, leistung, dauer, verfuegbar_w)) for t in cands]
 
-    if modus_netz == "wenig_netz":
+    if modus_netz == "wenig_netz" and not a.get("_direkt_nach_vorgaenger"):
         gefiltert = [(t, s) for t, s in bewertet if gesamt_wh <= 0 or s / gesamt_wh >= MIN_SOLARANTEIL]
 
         if gefiltert:
@@ -359,7 +363,66 @@ def validiere_eingaben(auftraege, modus, modus_netz):
                 )
 
 
+def _finde_block_start(vorgaenger, nachfolger, verfuegbar, fruehste, modus, plan, horizont_ende=None, minimiere_netz=False):
+    """Findet einen zusammenhängenden Waschmaschinen-/Trockner-Block."""
+    horizont_h = len(verfuegbar) / SEKUNDEN_PRO_STUNDE
+    if horizont_ende is not None:
+        horizont_h = min(horizont_h, float(horizont_ende))
+    block_dauer = vorgaenger["dauer_h"] + nachfolger["dauer_h"]
+    if fruehste + block_dauer > horizont_h + 1e-9:
+        return None
+
+    gesamt_wh = (vorgaenger["leistung_w"] * vorgaenger["dauer_h"]
+                 + nachfolger["leistung_w"] * nachfolger["dauer_h"])
+    kandidaten_block = kandidaten(vorgaenger, horizont_h - nachfolger["dauer_h"], fruehste)
+    bewertet = []
+    for start in kandidaten_block:
+        dryer_start = start + vorgaenger["dauer_h"]
+        if konflikte(vorgaenger, start, plan) or konflikte(nachfolger, dryer_start, plan):
+            continue
+        solar_wh = (solar_energie(start, vorgaenger["leistung_w"], vorgaenger["dauer_h"], verfuegbar)
+                    + solar_energie(dryer_start, nachfolger["leistung_w"], nachfolger["dauer_h"], verfuegbar))
+        if minimiere_netz and (gesamt_wh <= 0 or solar_wh / gesamt_wh + 1e-9 < MIN_SOLARANTEIL):
+            continue
+        bewertet.append((start, solar_wh))
+
+    if not bewertet:
+        return None
+    if modus == "frueh":
+        return min(bewertet, key=lambda x: x[0])
+    heute = [(t, solar) for t, solar in bewertet if t < 24]
+    morgen = [(t, solar) for t, solar in bewertet if t >= 24]
+    for kandidat in heute:
+        if gesamt_wh > 0 and kandidat[1] >= gesamt_wh - 1e-9:
+            return kandidat
+    bester_heute = max(heute, key=lambda x: x[1]) if heute else None
+    bester_morgen = max(morgen, key=lambda x: x[1]) if morgen else None
+    if bester_heute is None:
+        return bester_morgen
+    if bester_morgen is None or bester_morgen[1] <= bester_heute[1] * (1 + PROZENTANTEIL_BESSER):
+        return bester_heute
+    return bester_morgen
+
+
 def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="alle_platz", horizont_ende=None):
+
+    # Effektive Kopien verwenden, damit gespeicherte Aufträge unverändert
+    # bleiben und Abhängigkeiten immer Priorität/Wunschzeit der Waschmaschine
+    # verwenden – auch bei älteren oder direkt geänderten Zuständen.
+    auftraege = [dict(a) for a in auftraege]
+    nach_vorgaenger = {
+        a["id"]: a["beziehung"][1]
+        for a in auftraege
+        if a.get("beziehung") and a["beziehung"][0] == "nach"
+    }
+    auftrag_nach_id = {a["id"]: a for a in auftraege}
+    for aid, vorgaenger_id in nach_vorgaenger.items():
+        if vorgaenger_id in auftrag_nach_id:
+            auftrag = auftrag_nach_id[aid]
+            vorgaenger = auftrag_nach_id[vorgaenger_id]
+            auftrag["prioritaet"] = vorgaenger.get("prioritaet", "normal")
+            auftrag["wunschzeit_h"] = None
+            auftrag["_direkt_nach_vorgaenger"] = True
 
     validiere_eingaben(auftraege, modus, modus_netz)
     verfuegbar = SolarRest.aus_stunden(prognose_wh)
@@ -377,6 +440,18 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
             nach[a["id"]] = andere
         elif art == "vor":
             nach[andere] = a["id"]
+
+    # Waschmaschine/Trockner-Abhängigkeiten als atomare Abfolge abbilden.
+    block_nachfolger = {}
+    block_vorgaenger = {}
+    for trockner in auftraege:
+        beziehung = trockner.get("beziehung")
+        if (trockner.get("geraet") == "Trockner" and beziehung
+                and beziehung[0] == "nach" and trockner.get("_direkt_nach_vorgaenger")):
+            wasch = auftrag_nach_id.get(beziehung[1])
+            if wasch and wasch.get("geraet") == "Waschmaschine":
+                block_nachfolger[wasch["id"]] = trockner
+                block_vorgaenger[trockner["id"]] = wasch["id"]
 
     offen = sorted(
         auftraege, key=lambda a: (
@@ -396,6 +471,10 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
             aid = a["id"]
 
 
+            # Das abhängige Kind wird zusammen mit dem Vorgänger eingetragen.
+            if aid in block_vorgaenger:
+                continue
+
             vorgaenger = nach.get(aid)
             if vorgaenger and vorgaenger in ids and vorgaenger not in plan:
                 continue
@@ -411,20 +490,66 @@ def plane(auftraege, prognose_wh, aktuelle_stunde=0, modus="solar", modus_netz="
                 frueheste = plan[vorgaenger]["ende_h"]
 
             
-            start, solar = finde_besten_start(a, verfuegbar, frueheste, modus, plan, modus_netz, horizont_ende=horizont_ende)
-           
-            if start is None:
-                if a.get("wunschzeit_h") is not None:
-                    grund = "Wunschzeit nicht möglich (Konflikt)"
-                elif modus_netz == "wenig_netz":
-                    grund = "zu wenig Solar"
-                else:
-                    grund = "kein Zeitfenster/Konflikt"
-                plan[aid] = _leer(a, grund)
-                ohne_platz.append((aid, grund))
+            dryer = block_nachfolger.get(aid)
+            if dryer is not None and modus_netz == "wenig_netz":
+                # Minimieren: die erlaubte Netzquote gilt über den Gesamtblock.
+                block = _finde_block_start(
+                    a, dryer, verfuegbar, frueheste, modus, plan,
+                    horizont_ende, minimiere_netz=True)
+                if block is None:
+                    grund = "Waschmaschine+Trockner: kein Platz bei mindestens 80 % Solar"
+                    for blockauftrag in (a, dryer):
+                        plan[blockauftrag["id"]] = _leer(blockauftrag, grund)
+                        ohne_platz.append((blockauftrag["id"], grund))
+                        if blockauftrag in offen:
+                            offen.remove(blockauftrag)
+                    fortschritt = True
+                    continue
+                start, _solar_block = block
+                solar = solar_energie(start, a["leistung_w"], a["dauer_h"], verfuegbar)
             else:
-                abziehen(verfuegbar, start, a["leistung_w"], a["dauer_h"])
-                plan[aid] = _eintrag(a, start, solar)
+                # Bei Netzfreigabe bestimmt nur die Waschmaschine ihren Start.
+                # Der Trockner bekommt exakt ihr Ende, nie einen eigenen Solar-Slot.
+                start, solar = finde_besten_start(a, verfuegbar, frueheste, modus, plan, modus_netz, horizont_ende=horizont_ende)
+
+            if start is None:
+                if dryer is not None:
+                    grund = "Waschmaschine+Trockner: kein Zeitfenster/Konflikt" if modus_netz == "alle_platz" else "Waschmaschine+Trockner: kein Platz bei mindestens 80 % Solar"
+                    for blockauftrag in (a, dryer):
+                        plan[blockauftrag["id"]] = _leer(blockauftrag, grund)
+                        ohne_platz.append((blockauftrag["id"], grund))
+                        if blockauftrag in offen:
+                            offen.remove(blockauftrag)
+                else:
+                    if a.get("wunschzeit_h") is not None:
+                        grund = "Wunschzeit nicht möglich (Konflikt)"
+                    elif modus_netz == "wenig_netz":
+                        grund = "zu wenig Solar"
+                    else:
+                        grund = "kein Zeitfenster/Konflikt"
+                    plan[aid] = _leer(a, grund)
+                    ohne_platz.append((aid, grund))
+            else:
+                dryer_start = start + a["dauer_h"]
+                if dryer is not None and (
+                    konflikte(dryer, dryer_start, plan)
+                    or dryer_start + dryer["dauer_h"] > len(verfuegbar) / SEKUNDEN_PRO_STUNDE + 1e-9
+                    or (horizont_ende is not None and dryer_start + dryer["dauer_h"] > float(horizont_ende) + 1e-9)
+                ):
+                    grund = "Waschmaschine+Trockner: kein Zeitfenster/Konflikt" if modus_netz == "alle_platz" else "Waschmaschine+Trockner: kein Platz bei mindestens 80 % Solar"
+                    for blockauftrag in (a, dryer):
+                        plan[blockauftrag["id"]] = _leer(blockauftrag, grund)
+                        ohne_platz.append((blockauftrag["id"], grund))
+                        if blockauftrag in offen:
+                            offen.remove(blockauftrag)
+                else:
+                    abziehen(verfuegbar, start, a["leistung_w"], a["dauer_h"])
+                    plan[aid] = _eintrag(a, start, solar)
+                    if dryer is not None:
+                        dryer_solar = solar_energie(dryer_start, dryer["leistung_w"], dryer["dauer_h"], verfuegbar)
+                        abziehen(verfuegbar, dryer_start, dryer["leistung_w"], dryer["dauer_h"])
+                        plan[dryer["id"]] = _eintrag(dryer, dryer_start, dryer_solar)
+                        offen.remove(dryer)
 
             offen.remove(a)
             fortschritt = True

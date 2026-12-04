@@ -1,0 +1,46 @@
+{
+  "auftraege": [
+    {
+      "id": "Waschmaschine_7",
+      "geraet": "Waschmaschine",
+      "programm": "Baumwolle Eco 60 °C (8 kg)",
+      "leistung_w": 301.67597765363126,
+      "dauer_h": 2.9833333333333334,
+      "beziehung": null,
+      "prioritaet": "normal",
+      "wunschzeit_h": 12
+    },
+    {
+      "id": "Trockner_9",
+      "geraet": "Trockner",
+      "programm": "Baumwolle schranktrocken 800 U/min",
+      "leistung_w": 1911.290322580645,
+      "dauer_h": 2.066666666666667,
+      "beziehung": [
+        "nach",
+        "Waschmaschine_7"
+      ],
+      "prioritaet": "normal",
+      "wunschzeit_h": 21
+    }
+  ],
+  "fenster_geraete": [],
+  "geplanter_plan": [
+    {
+      "id": "Waschmaschine_7",
+      "geraet": "Waschmaschine",
+      "programm": "Baumwolle Eco 60 °C (8 kg)",
+      "start_at": "2026-12-04T08:30:00+01:00",
+      "end_at": "2026-12-04T11:29:00+01:00"
+    },
+    {
+      "id": "Trockner_9",
+      "geraet": "Trockner",
+      "programm": "Baumwolle schranktrocken 800 U/min",
+      "start_at": "2026-12-04T16:30:00+01:00",
+      "end_at": "2026-12-04T18:34:00+01:00"
+    }
+  ],
+  "modus": "solar",
+  "modus_netz": "alle_platz"
+}
